@@ -91,6 +91,35 @@ namespace MoonSharp.Interpreter.Tests.EndToEnd
 			return Assert.Throws<ScriptTerminationException>(() => script.DoString("return 1 + 1"));
 		}
 
+		[TestCase("return (string.gsub('1', '1', pairs))", "7")]
+		[TestCase("return tostring(call(policy))", "7")]
+		[TestCase("return call(policy, 1, 2)", "7:1:2")]
+		[TestCase("return policy(1, 2)", "7:1:2")]
+		[TestCase("return call(setmetatable({}, { __call = policy }), 1)", "7:table:1")]
+		[TestCase("return setmetatable({}, { __call = policy })(1)", "7:table:1")]
+		[TestCase("return call(setmetatable({ 5, 6 }, { __call = select }), 1)", "bad")]
+		[TestCase("return call(setmetatable({ 5, 6 }, { __call = rawlen }))", "2")]
+		public void Call_PassesTheObjectToItsCallMetamethod(string code, string expected)
+		{
+			Script script = NewScript();
+			script.Globals["call"] = DynValue.NewCallback((ctx, args) => ctx.Call(args[0], args.GetArray(1)));
+			script.Globals["rawlen"] = DynValue.NewCallback((ctx, args) => DynValue.NewNumber(args[0].Table.Length));
+
+			code = @"
+				policy = setmetatable({ rate = '7' }, { __call = function(self, ...)
+					local r = self.rate or '0'
+					for _, v in ipairs({ ... }) do r = r .. ':' .. (type(v) == 'table' and 'table' or tostring(v)) end
+					return r
+				end })
+				getmetatable('').__pairs = setmetatable({ rate = '7' }, { __call = function(self) return self.rate or '0' end })
+				" + code;
+
+			if (expected == "bad")
+				Assert.Throws<ScriptRuntimeException>(() => script.DoString(code), code);
+			else
+				Assert.AreEqual(expected, script.DoString(code).ToPrintString(), code);
+		}
+
 		private static void ThrowFromComparer(Exception ex)
 		{
 			throw ex;

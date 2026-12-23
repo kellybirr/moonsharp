@@ -184,6 +184,12 @@ namespace MoonSharp.Interpreter
 						throw ScriptRuntimeException.AttemptToCallNonFunc(func.Type);
 					}
 
+					// the object goes first, as in the VM
+					DynValue[] metaargs = new DynValue[args.Length + 1];
+					metaargs[0] = func;
+					args.CopyTo(metaargs, 1);
+
+					args = metaargs;
 					func = v;
 				}
 			}
