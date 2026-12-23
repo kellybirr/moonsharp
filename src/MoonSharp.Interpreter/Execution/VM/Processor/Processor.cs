@@ -78,6 +78,7 @@ namespace MoonSharp.Interpreter.Execution.VM
 			{
 				var stopwatch = this.m_Script.PerformanceStats.StartStopwatch(Diagnostics.PerformanceCounter.Execution);
 
+				bool couldYield = m_CanYield;
 				m_CanYield = false;
 
 				int valueCount = m_ValueStack.Count;
@@ -90,7 +91,7 @@ namespace MoonSharp.Interpreter.Execution.VM
 				}
 				finally
 				{
-					m_CanYield = true;
+					m_CanYield = couldYield; // the caller may be a callback itself
 
 					// An error leaves values, and sometimes frames, behind. The caller may catch it and go on.
 					if (m_ExecutionStack.Count > executionCount)
