@@ -479,6 +479,7 @@ namespace MoonSharp.Interpreter.Tests.EndToEnd
 		// A host can hand over a string value that holds null. It reads as an empty one.
 		[TestCase("return table.concat({ 'a', null, 'b' })", "ab")]
 		[TestCase("return table.concat({ 'a', null, 'b' }, ',')", "a,,b")]
+		[TestCase("return table.concat({ 'a', 'b' }, null)", "ab")]
 		[TestCase("return (string.gsub('abc', 'b', { b = null }))", "ac")]
 		[TestCase("return (string.gsub('abc', 'b', function() return null end))", "ac")]
 		[TestCase("print('a', null, 'b') return printed", "a\t\tb")]

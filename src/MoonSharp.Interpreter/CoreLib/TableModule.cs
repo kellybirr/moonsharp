@@ -224,7 +224,7 @@ namespace MoonSharp.Interpreter.CoreLib
 			DynValue vend = args.AsType(3, "concat", DataType.Number, true);
 
 			Table list = vlist.Table;
-			string sep = vsep.IsNil() ? "" : vsep.String;
+			string sep = vsep.IsNil() ? "" : vsep.String ?? "";
 			int start = vstart.IsNilOrNan() ? 1 : (int)vstart.Number;
 			int end; 
 
