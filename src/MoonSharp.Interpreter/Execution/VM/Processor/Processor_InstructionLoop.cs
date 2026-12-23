@@ -764,7 +764,8 @@ namespace MoonSharp.Interpreter.Execution.VM
 						CallStackItem csi = m_ExecutionStack.Peek();
 
 						// if the current stack item has no "odd" things pending and neither has the new coming one..
-						if (csi.ClrFunction == null && csi.Continuation == null && csi.ErrorHandler == null
+						// (an entry point stays: it is where an error stops unwinding)
+						if ((csi.Flags & CallStackItemFlags.EntryPoint) == 0 && csi.ClrFunction == null && csi.Continuation == null && csi.ErrorHandler == null
 							&& csi.ErrorHandlerBeforeUnwind == null && continuation == null && unwindHandler == null && handler == null)
 						{
 							instructionPtr = PerformTCO(instructionPtr, argsCount);

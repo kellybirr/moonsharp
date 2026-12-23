@@ -134,6 +134,37 @@ namespace MoonSharp.Interpreter.Tests.EndToEnd
 			}
 		}
 
+		// Past the tail call threshold, return h() used to replace the frame that marks where the callback
+		// began. When h then failed, unwinding went on into the frames of the code around the callback.
+		[TestCase("string.gsub('x', 'x', function() local function h() error('e') end return h() end)")]
+		[TestCase("table.sort({ 2, 1 }, function() local function h() error('e') end return h() end)")]
+		[TestCase("string.gsub('x', 'x', function() return error('e') end)")]
+		[TestCase("string.gsub('x', 'x', function() local function h(n) if n == 0 then error('e') end return h(n - 1) end return h(100) end)")]
+		public void ACaughtError_PastTheTailCallThreshold(string call)
+		{
+			Script script = new Script(CoreModules.Preset_SoftSandbox);
+
+			for (int i = 0; i < 3; i++)
+			{
+				Assert.AreEqual(17001.0, script.DoString(
+					"local function f(n) if n == 0 then local ok = pcall(function() " + call + " end) return ok and 100 or 1 end " +
+					"return 1 + f(n - 1) end return f(17000)").Number, call);
+				Assert.AreEqual(5050.0, script.DoString("local t = 0 for i = 1, 100 do t = t + i end return t").Number, call);
+			}
+		}
+
+		[TestCase("return f(1000000, 0)")]
+		[TestCase("local r string.gsub('x', 'x', function() r = f(1000000, 0) end) return r")]
+		[TestCase("local r string.gsub('x', 'x', function() return f(1000000, 0) .. '' end):gsub('.+', function(s) r = tonumber(s) end) return r")]
+		[TestCase("return coroutine.wrap(function() return f(1000000, 0) end)()")]
+		[TestCase("local function deep(n) if n == 0 then local r string.gsub('x', 'x', function() local function g() r = f(1000000, 0) return '' end return g() end) return r end return 0 + deep(n - 1) end return deep(17000)")]
+		public void DeepTailCalls_StillRunInConstantStack(string code)
+		{
+			Script script = new Script(CoreModules.Preset_SoftSandbox);
+			Assert.AreEqual(1000000.0, script.DoString(
+				"function f(n, a) if n == 0 then return a end return f(n - 1, a + 1) end " + code).Number, code);
+		}
+
 		// A CLR function of the host's may catch anything, whatever kind of exception it is.
 		[TestCase("error('e')")]
 		[TestCase("throw()")]
