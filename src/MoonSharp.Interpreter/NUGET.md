@@ -48,8 +48,8 @@ catch (ScriptTerminationException ex)
   wall-clock timeout.
 * `MaxStringLength` — the longest string the script may build, in characters. It is
   checked while the string is built, before the memory is taken.
-* `StringBudget` — total characters of every string the script builds. A character
-  takes 2 bytes.
+* `StringBudget` — total characters of every string the script builds, and of what it
+  prints. A character takes 2 bytes. Reading strings that already exist is free.
 * `TableEntryBudget` — total new table entries. Every new table and every new
   function counts as one too; overwriting an entry is free.
 * `MaxCallbackDepth` — how many callbacks may be running inside one another: a
@@ -71,8 +71,8 @@ They count what the script built, not what it still holds.
 | number keys, number values        | 385 MB | 193 |
 | new string keys, number values    | 465 MB | 232 |
 
-A script that sets out to waste memory reaches about 340 bytes per entry, with many
-tiny tables of mixed key types that hold `decimal` values.
+A script that sets out to waste memory reaches about 360 bytes per entry, with many
+tiny tables of mixed key types that hold the iterators `pairs` returns.
 
 Other memory a script can hold counts as entries, at about its size:
 
@@ -80,14 +80,17 @@ Other memory a script can hold counts as entries, at about its size:
   `coroutine.yield`: one entry per 4 values
 * the variables a function captures: one entry per 4
 * a coroutine: 10,000 entries (its stacks take 2 MB)
+* an iterator from `string.gmatch`: 2 entries, plus the characters of its string and
+  pattern in the string budget
 * source compiled with `load`, `dynamic.eval` or `dynamic.prepare`: one entry per
   character, plus 10
 
 Three things to know:
 
-* Strings a CLR function returns are charged each time, even when the string already
-  existed: `next` (so `pairs` too), `select`, `table.unpack` and `table.remove` charge
-  the strings they hand back.
+* Library functions that only hand back existing strings are free: `next` (so `pairs`
+  too), `ipairs`, `select`, `table.unpack`, `table.remove`, `rawget`, `assert`, `pcall`
+  and the like. The strings any other CLR function returns are charged each time. That
+  includes your own functions, even when the string already existed.
 * Tables the host creates or fills for the script count while the budget is set. Call
   `Reset()` after preparing the script's input if it shouldn't.
 * `MaxStringLength` applies to strings the script builds. It can still read a longer one

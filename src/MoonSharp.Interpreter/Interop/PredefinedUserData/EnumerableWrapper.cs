@@ -12,6 +12,7 @@ namespace MoonSharp.Interpreter.Interop
 		Script m_Script;
 		DynValue m_Prev = DynValue.Nil;
 		bool m_HasTurnOnce = false;
+		bool m_IsTable = false;
 
 		private EnumerableWrapper(Script script, IEnumerator enumerator)
 		{
@@ -51,13 +52,18 @@ namespace MoonSharp.Interpreter.Interop
 
 		internal static DynValue ConvertIterator(Script script, IEnumerator enumerator)
 		{
-			EnumerableWrapper ei = new EnumerableWrapper(script, enumerator);
+			return ConvertIterator(script, enumerator, false);
+		}
+
+		private static DynValue ConvertIterator(Script script, IEnumerator enumerator, bool isTable)
+		{
+			EnumerableWrapper ei = new EnumerableWrapper(script, enumerator) { m_IsTable = isTable };
 			return DynValue.NewTuple(UserData.Create(ei), DynValue.Nil, DynValue.Nil);
 		}
 
 		internal static DynValue ConvertTable(Table table)
 		{
-			return ConvertIterator(table.OwnerScript, table.Values.GetEnumerator());
+			return ConvertIterator(table.OwnerScript, table.Values.GetEnumerator(), true);
 		}
 
 
@@ -91,7 +97,7 @@ namespace MoonSharp.Interpreter.Interop
 		public DynValue MetaIndex(Script script, string metaname)
 		{
 			if (metaname == "__call")
-				return DynValue.NewCallback(LuaIteratorCallback);
+				return DynValue.NewCallback(new CallbackFunction(LuaIteratorCallback) { ReturnsExistingValues = m_IsTable });
 			else
 				return null;
 		}

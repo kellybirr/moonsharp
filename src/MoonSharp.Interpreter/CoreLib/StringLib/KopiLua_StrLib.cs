@@ -638,8 +638,7 @@ namespace MoonSharp.Interpreter.CoreLib.StringLib
 			string s = ArgAsType(L, 1, DataType.String, false).String;
 			string p = PatchPattern(ArgAsType(L, 2, DataType.String, false).String);
 
-			// The iterator keeps its own copy of both for as long as the script holds it.
-			L.ExecutionContext.GetScript().ExecutionLimits.ChargeCharacters((long)s.Length + p.Length);
+			L.ExecutionContext.GetScript().ExecutionLimits.ChargeMatchIterator(s, p);
 
 			C.AdditionalData = new GMatchAuxData()
 			{

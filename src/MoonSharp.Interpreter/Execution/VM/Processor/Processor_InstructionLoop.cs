@@ -309,7 +309,7 @@ namespace MoonSharp.Interpreter.Execution.VM
 							m_ValueStack.RemoveLast(argscnt + 1);
 						}
 
-						// The message is a new string, and this path never reaches the CLR-call one.
+						// The message is a new string that no function returned.
 						CheckErrorMessage(ex.DecoratedMessage.Length, true, GetCurrentSourceRef(instructionPtr));
 
 						var cbargs = new DynValue[] { DynValue.NewString(ex.DecoratedMessage) };
@@ -561,10 +561,6 @@ namespace MoonSharp.Interpreter.Execution.VM
 					if (meta.Type != DataType.Tuple)
 					{
 						v = this.GetScript().Call(meta, f, s, var);
-
-						// This skips the CLR-call path. A script function has charged its own strings.
-						if (meta.Type == DataType.ClrFunction)
-							m_Script.ExecutionLimits.ChargeStrings(v);
 					}
 					else
 						v = meta;
@@ -794,7 +790,6 @@ namespace MoonSharp.Interpreter.Execution.VM
 
 				var ret = fn.Callback.Invoke(new ScriptExecutionContext(this, fn.Callback, sref), args,
 					isMethodCall: thisCall);
-				m_Script.ExecutionLimits.ChargeStrings(ret);
 				m_ValueStack.RemoveLast(argsCount + 1);
 				m_ValueStack.Push(ret);
 

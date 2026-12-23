@@ -375,6 +375,132 @@ namespace MoonSharp.Interpreter.Tests.EndToEnd
 			Assert.AreEqual(600.0, script.DoString(code).Number);
 		}
 
+		// Rows as a host hands them over, read before any budget is set. About 1,200,000 characters.
+		private static Script ScriptWithRows()
+		{
+			Script script = new Script(CoreModules.Preset_SoftSandbox);
+			script.DoString(@"
+				rows = {}
+				for r = 1, 2000 do
+					local row = {}
+					for c = 1, 40 do row['column_' .. c] = 'v' .. r end
+					rows[r] = row
+				end
+				list = {}
+				for i = 1, 100 do list[i] = string.rep('x', 1000) end");
+			return script;
+		}
+
+		[TestCase("for _, row in ipairs(rows) do for k, v in pairs(row) do n = n + 1 end end")]
+		[TestCase("for _, row in ipairs(rows) do local k, v = next(row) while k do n = n + 1 k, v = next(row, k) end end")]
+		[TestCase("for row in rows do for v in row do n = n + 1 end end")]
+		public void StringBudget_ReadingRowsIsFree(string pass)
+		{
+			Script script = ScriptWithRows();
+			script.ExecutionLimits.StringBudget = 64 * 1024 * 1024 / 10; // a tenth of a real budget, for a tenth of the rows
+			Assert.AreEqual(20 * 2000 * 40.0, script.DoString("local n = 0 for i = 1, 20 do " + pass + " end return n").Number);
+		}
+
+		[TestCase("for _, s in ipairs(list) do end")]
+		[TestCase("for s in list do end")]
+		[TestCase("select(2, table.unpack(list))")]
+		[TestCase("unpack(list)")]
+		[TestCase("table.insert(list, (table.remove(list)))")]
+		[TestCase("rawget(list, 1)")]
+		[TestCase("assert(list[1], list[2])")]
+		[TestCase("pcall(function(...) return ... end, table.unpack(list))")]
+		[TestCase("pcall(rawget, list, 1)")]
+		[TestCase("xpcall(function(...) return ... end, error, table.unpack(list))")]
+		[TestCase("coroutine.resume(coroutine.create(function() return table.unpack(list) end))")]
+		[TestCase("local c = coroutine.wrap(function() coroutine.yield(table.unpack(list)) end) c()")]
+		[TestCase("getmetatable(setmetatable({}, { __metatable = list[1] }))")]
+		[TestCase("tostring(setmetatable({}, { __tostring = function() return list[1] end }))")]
+		public void StringBudget_HandingBackStringsIsFree(string code)
+		{
+			Script script = ScriptWithRows();
+			script.ExecutionLimits.StringBudget = 10000;
+			script.DoString("for i = 1, 200 do " + code + " end");
+		}
+
+		// Every one of these reaches a function that builds a string through one that is free.
+		[TestCase("pcall(string.rep, 'x', 100)")]
+		[TestCase("pcall(pcall, string.rep, 'x', 100)")]
+		[TestCase("xpcall(string.rep, error, 'x', 100)")]
+		[TestCase("pcall(tostring, 12345678901)")]
+		[TestCase("pcall(string.rep)")]
+		[TestCase("xpcall(string.rep, string.upper)")]
+		[TestCase("pcall(json.parse, long, false)")]
+		[TestCase("xpcall(function() error('e') end, function(m) return m end)")]
+		[TestCase("coroutine.resume(coroutine.create(function() json.parse(long, false) end))")]
+		[TestCase("assert(string.rep('x', 100))")]
+		[TestCase("select(1, string.rep('x', 100))")]
+		[TestCase("table.unpack({ string.rep('x', 100) })")]
+		[TestCase("tostring(setmetatable({}, { __tostring = function() return string.rep('x', 100) end }))")]
+		[TestCase("pairs(setmetatable({}, { __pairs = function() return string.rep('x', 100) end }))")]
+		[TestCase("rawget({ string.rep('x', 100) }, 1)")]
+		[TestCase("string.gsub('x', 'x', function() return string.rep('x', 100) end)")]
+		[TestCase("for k in setmetatable({}, { __iterator = function() return next, { string.rep('x', 100) } end }) do end")]
+		public void StringBudget_CountsStringsBuiltBehindAFreeFunction(string code)
+		{
+			Script script = new Script(CoreModules.Preset_SoftSandbox);
+			script.Globals["long"] = "{ " + new string('a', 100) + " }";
+			script.ExecutionLimits.StringBudget = 10000;
+			AssertTerminates(script, "for i = 1, 1000 do " + code + " end", "string budget exceeded (10000 characters)");
+		}
+
+		[Test]
+		public void StringBudget_CountsWhatAHostFunctionReturns()
+		{
+			Script script = new Script(CoreModules.Preset_SoftSandbox);
+			script.Globals["host"] = (System.Func<string>)(() => new string('x', 100));
+			script.ExecutionLimits.StringBudget = 10000;
+			AssertTerminates(script, "for i = 1, 1000 do host() end", "string budget exceeded");
+		}
+
+		[Test]
+		public void StringBudget_CountsWhatIsPrinted()
+		{
+			Script script = new Script(CoreModules.Preset_SoftSandbox);
+			long printed = 0;
+			script.Options.DebugPrint = s => printed += s.Length;
+			script.ExecutionLimits.StringBudget = 10000;
+			AssertTerminates(script, "local s = string.rep('x', 100) while true do print(s, s) end", "string budget exceeded (10000 characters)");
+			Assert.AreEqual(49 * 201, printed);
+		}
+
+		[Test]
+		public void TableEntryBudget_CountsMatchIterators()
+		{
+			Script script = new Script(CoreModules.Preset_SoftSandbox);
+			script.ExecutionLimits.TableEntryBudget = 1900;
+			AssertTerminates(script, "local t = {} for i = 1, 1000 do t[i % 5] = string.gmatch('a', 'a') end", "table entry budget exceeded (1900 entries)");
+		}
+
+		// A host can hand over a string value that holds null. It reads as an empty one.
+		[TestCase("return table.concat({ 'a', null, 'b' })", "ab")]
+		[TestCase("return table.concat({ 'a', null, 'b' }, ',')", "a,,b")]
+		[TestCase("return (string.gsub('abc', 'b', { b = null }))", "ac")]
+		[TestCase("return (string.gsub('abc', 'b', function() return null end))", "ac")]
+		[TestCase("print('a', null, 'b') return printed", "a\t\tb")]
+		[TestCase("print(setmetatable({}, { __tostring = function() return null end })) return printed", "")]
+		public void NullStrings_ReadAsEmpty(string code, string expected)
+		{
+			foreach (bool capped in new bool[] { false, true })
+			{
+				Script script = new Script(CoreModules.Preset_SoftSandbox);
+				script.Globals["null"] = DynValue.NewString((string)null);
+				script.Options.DebugPrint = s => script.Globals["printed"] = s;
+
+				if (capped)
+				{
+					script.ExecutionLimits.MaxStringLength = 1000;
+					script.ExecutionLimits.StringBudget = 1000;
+				}
+
+				Assert.AreEqual(expected, script.DoString(code).String, code);
+			}
+		}
+
 		// The deepest nesting the host allows in the tests below.
 		private const int NESTING = 16;
 

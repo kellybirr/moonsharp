@@ -35,6 +35,7 @@ namespace MoonSharp.Interpreter.CoreLib
 			DynValue v = create(executionContext, args);
 			DynValue c = DynValue.NewCallback(__wrap_wrapper);
 			c.Callback.AdditionalData = v;
+			c.Callback.ReturnsExistingValues = true;
 			return c;
 		}
 
@@ -45,6 +46,7 @@ namespace MoonSharp.Interpreter.CoreLib
 		}
 
 		[MoonSharpModuleMethod]
+		[ReturnsExistingValues]
 		public static DynValue resume(ScriptExecutionContext executionContext, CallbackArguments args)
 		{
 			DynValue handle = args.AsType(0, "resume", DataType.Thread);
@@ -81,6 +83,8 @@ namespace MoonSharp.Interpreter.CoreLib
 			}
 			catch (ScriptRuntimeException ex)
 			{
+				executionContext.GetScript().ExecutionLimits.ChargeNewString(ex.Message.Length);
+
 				return DynValue.NewTuple(
 					DynValue.False,
 					DynValue.NewString(ex.Message));
@@ -106,6 +110,7 @@ namespace MoonSharp.Interpreter.CoreLib
 		}
 
 		[MoonSharpModuleMethod]
+		[ReturnsExistingValues]
 		public static DynValue status(ScriptExecutionContext executionContext, CallbackArguments args)
 		{
 			DynValue handle = args.AsType(0, "status", DataType.Thread);

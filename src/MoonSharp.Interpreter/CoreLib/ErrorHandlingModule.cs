@@ -12,6 +12,7 @@ namespace MoonSharp.Interpreter.CoreLib
 	public class ErrorHandlingModule
 	{
 		[MoonSharpModuleMethod]
+		[ReturnsExistingValues]
 		public static DynValue pcall(ScriptExecutionContext executionContext, CallbackArguments args)
 		{
 			return SetErrorHandlerStrategy("pcall", executionContext, args, null);
@@ -43,8 +44,8 @@ namespace MoonSharp.Interpreter.CoreLib
 						{
 							Args = ret.TailCallData.Args,
 							Function = ret.TailCallData.Function,
-							Continuation = new CallbackFunction(pcall_continuation, funcName),
-							ErrorHandler = new CallbackFunction(pcall_onerror, funcName),
+							Continuation = new CallbackFunction(pcall_continuation, funcName) { ReturnsExistingValues = true },
+							ErrorHandler = new CallbackFunction(pcall_onerror, funcName) { ReturnsExistingValues = true },
 							ErrorHandlerBeforeUnwind = handlerBeforeUnwind
 						});
 					}
@@ -60,6 +61,7 @@ namespace MoonSharp.Interpreter.CoreLib
 				catch (ScriptRuntimeException ex)
 				{
 					executionContext.PerformMessageDecorationBeforeUnwind(handlerBeforeUnwind, ex);
+					executionContext.GetScript().ExecutionLimits.ChargeNewString(ex.DecoratedMessage.Length);
 					return DynValue.NewTupleNested(DynValue.False, DynValue.NewString(ex.DecoratedMessage));
 				}
 			}
@@ -73,8 +75,8 @@ namespace MoonSharp.Interpreter.CoreLib
 				{
 					Args = a,
 					Function = v,
-					Continuation = new CallbackFunction(pcall_continuation, funcName),
-					ErrorHandler = new CallbackFunction(pcall_onerror, funcName),
+					Continuation = new CallbackFunction(pcall_continuation, funcName) { ReturnsExistingValues = true },
+					ErrorHandler = new CallbackFunction(pcall_onerror, funcName) { ReturnsExistingValues = true },
 					ErrorHandlerBeforeUnwind = handlerBeforeUnwind
 				});
 			}
@@ -105,6 +107,7 @@ namespace MoonSharp.Interpreter.CoreLib
 
 
 		[MoonSharpModuleMethod]
+		[ReturnsExistingValues]
 		public static DynValue xpcall(ScriptExecutionContext executionContext, CallbackArguments args)
 		{
 			List<DynValue> a = new List<DynValue>();

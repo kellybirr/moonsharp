@@ -14,6 +14,7 @@ namespace MoonSharp.Interpreter.CoreLib
 	public class TableModule
 	{
 		[MoonSharpModuleMethod]
+		[ReturnsExistingValues]
 		public static DynValue unpack(ScriptExecutionContext executionContext, CallbackArguments args)
 		{
 			DynValue s = args.AsType(0, "unpack", DataType.Table, false);
@@ -180,6 +181,7 @@ namespace MoonSharp.Interpreter.CoreLib
 
 
 		[MoonSharpModuleMethod]
+		[ReturnsExistingValues]
 		public static DynValue remove(ScriptExecutionContext executionContext, CallbackArguments args)
 		{
 			DynValue vlist = args.AsType(0, "table.remove", DataType.Table, false);
@@ -248,7 +250,7 @@ namespace MoonSharp.Interpreter.CoreLib
 				if (v.Type != DataType.Number && v.Type != DataType.String)
 					throw new ScriptRuntimeException("invalid value ({1}) at index {0} in table for 'concat'", i, v.Type.ToLuaTypeString());
 
-				string s = v.ToPrintString();
+				string s = v.ToPrintString() ?? "";
 
 				limits.CheckStringLength((long)sb.Length + (i != start ? sep.Length : 0) + s.Length);
 
@@ -292,6 +294,7 @@ namespace MoonSharp.Interpreter.CoreLib
 	public class TableModule_Globals
 	{
 		[MoonSharpModuleMethod]
+		[ReturnsExistingValues]
 		public static DynValue unpack(ScriptExecutionContext executionContext, CallbackArguments args)
 		{
 			return TableModule.unpack(executionContext, args);

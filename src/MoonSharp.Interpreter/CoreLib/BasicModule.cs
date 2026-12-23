@@ -20,6 +20,7 @@ namespace MoonSharp.Interpreter.CoreLib
 		//Returns the type of its only argument, coded as a string. The possible results of this function are "nil"
 		//(a string, not the value nil), "number", "string", "boolean", "table", "function", "thread", and "userdata".
 		[MoonSharpModuleMethod]
+		[ReturnsExistingValues]
 		public static DynValue type(ScriptExecutionContext executionContext, CallbackArguments args)
 		{
 			if (args.Count < 1) throw ScriptRuntimeException.BadArgumentValueExpected(0, "type");
@@ -35,6 +36,7 @@ namespace MoonSharp.Interpreter.CoreLib
 		//Issues an error when the value of its argument v is false (i.e., nil or false);
 		//otherwise, returns all its arguments. message is an error message; when absent, it defaults to "assertion failed!"
 		[MoonSharpModuleMethod]
+		[ReturnsExistingValues]
 		public static DynValue assert(ScriptExecutionContext executionContext, CallbackArguments args)
 		{
 			DynValue v = args[0];
@@ -133,7 +135,7 @@ namespace MoonSharp.Interpreter.CoreLib
 			if (tail == null || tail.IsNil())
 				return DynValue.NewString(v.ToPrintString());
 
-			tail.TailCallData.Continuation = new CallbackFunction(__tostring_continuation, "__tostring");
+			tail.TailCallData.Continuation = new CallbackFunction(__tostring_continuation, "__tostring") { ReturnsExistingValues = true };
 
 			return tail;
 		}
@@ -158,6 +160,7 @@ namespace MoonSharp.Interpreter.CoreLib
 		// the end (-1 is the last argument). Otherwise, index must be the string "#", and select returns the total
 		// number of extra arguments it received.
 		[MoonSharpModuleMethod]
+		[ReturnsExistingValues]
 		public static DynValue select(ScriptExecutionContext executionContext, CallbackArguments args)
 		{
 			if (args[0].Type == DataType.String && args[0].String == "#")
@@ -317,11 +320,12 @@ namespace MoonSharp.Interpreter.CoreLib
 				if (i != 0)
 					sb.Append('\t');
 
-				string s = args.AsStringUsingMeta(executionContext, i, "print");
+				string s = args.AsStringUsingMeta(executionContext, i, "print") ?? "";
 				limits.CheckStringLength((long)sb.Length + s.Length);
 				sb.Append(s);
 			}
 
+			limits.ChargeNewString(sb.Length);
 			executionContext.GetScript().Options.DebugPrint(sb.ToString());
 
 			return DynValue.Nil;

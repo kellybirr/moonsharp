@@ -44,8 +44,9 @@ namespace MoonSharp.Interpreter
 		public int? MaxStringLength { get; set; }
 
 		/// <summary>
-		/// Total characters of every string the script builds; null = unlimited. Strings a CLR function
-		/// returns are counted each time, including existing ones handed back by next, select and the like.
+		/// Total characters of every string the script builds, and of what it prints; null = unlimited.
+		/// Library functions that hand back existing strings, such as next, select and table.unpack, are
+		/// free. The strings a CLR function of the host's returns are counted each time.
 		/// </summary>
 		public long? StringBudget { get; set; }
 
@@ -73,6 +74,7 @@ namespace MoonSharp.Interpreter
 		private const int FREE_LIST_LENGTH = 32;      // ordinary argument lists are not counted
 		private const int COROUTINE_ENTRIES = 10000;  // two preallocated stacks: 2 MB
 		private const int SOURCE_ENTRIES = 10;        // per compiled source, plus one per character
+		private const int MATCH_ITERATOR_ENTRIES = 2; // what string.gmatch returns: about 280 bytes
 
 		internal long ExecutedInstructions;
 		private long m_BuiltCharacters;
@@ -145,6 +147,13 @@ namespace MoonSharp.Interpreter
 				throw StringBudgetExceeded(budget.Value);
 		}
 
+		/// <summary>Checks and charges a string that reaches the script, or the host, some other way.</summary>
+		internal void ChargeNewString(long length)
+		{
+			CheckStringLength(length);
+			ChargeCharacters(length);
+		}
+
 		/// <summary>Charges characters to the string budget.</summary>
 		internal void ChargeCharacters(long count)
 		{
@@ -195,6 +204,13 @@ namespace MoonSharp.Interpreter
 		internal void ChargeCoroutine()
 		{
 			ChargeEntries(COROUTINE_ENTRIES);
+		}
+
+		/// <summary>Charges a new string.gmatch iterator, which keeps a copy of the string and the pattern.</summary>
+		internal void ChargeMatchIterator(string s, string pattern)
+		{
+			ChargeCharacters((long)s.Length + pattern.Length);
+			ChargeEntries(MATCH_ITERATOR_ENTRIES);
 		}
 
 		/// <summary>Charges source text that a script compiles.</summary>

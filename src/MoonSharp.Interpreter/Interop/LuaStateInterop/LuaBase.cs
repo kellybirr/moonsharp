@@ -106,7 +106,7 @@ namespace MoonSharp.Interpreter.Interop.LuaStateInterop
 
 		protected static void LuaLAddValue(LuaLBuffer b)
 		{
-			LuaLAddString(b, b.LuaState.Pop().ToPrintString());
+			LuaLAddString(b, b.LuaState.Pop().ToPrintString() ?? "");
 		}
 
 		protected static void LuaLAddLString(LuaLBuffer b, CharPtr s, uint p)

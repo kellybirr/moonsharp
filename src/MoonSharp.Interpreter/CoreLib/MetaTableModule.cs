@@ -38,6 +38,7 @@ namespace MoonSharp.Interpreter.CoreLib
 		// If object does not have a metatable, returns nil. Otherwise, if the object's metatable 
 		// has a "__metatable" field, returns the associated value. Otherwise, returns the metatable of the given object. 
 		[MoonSharpModuleMethod]
+		[ReturnsExistingValues]
 		public static DynValue getmetatable(ScriptExecutionContext executionContext, CallbackArguments args)  
 		{
 			DynValue obj = args[0];
@@ -66,6 +67,7 @@ namespace MoonSharp.Interpreter.CoreLib
 		// -------------------------------------------------------------------------------------------------------------------
 		// Gets the real value of table[index], without invoking any metamethod. table must be a table; index may be any value.
 		[MoonSharpModuleMethod]
+		[ReturnsExistingValues]
 		public static DynValue rawget(ScriptExecutionContext executionContext, CallbackArguments args)  
 		{
 			DynValue table = args.AsType(0, "rawget", DataType.Table);

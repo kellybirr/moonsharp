@@ -23,7 +23,7 @@ namespace MoonSharp.Interpreter.CoreLib
 
 			DynValue meta = executionContext.GetMetamethodTailCall(table, "__ipairs", args.GetArray());
 
-			return meta ?? DynValue.NewTuple(DynValue.NewCallback(__next_i), table, DynValue.NewNumber(0));
+			return meta ?? DynValue.NewTuple(DynValue.NewCallback(new CallbackFunction(__next_i) { ReturnsExistingValues = true }), table, DynValue.NewNumber(0));
 		}
 
 		// pairs (t)
@@ -40,7 +40,7 @@ namespace MoonSharp.Interpreter.CoreLib
 
 			DynValue meta = executionContext.GetMetamethodTailCall(table, "__pairs", args.GetArray());
 
-			return meta ?? DynValue.NewTuple(DynValue.NewCallback(next), table);
+			return meta ?? DynValue.NewTuple(DynValue.NewCallback(new CallbackFunction(next) { ReturnsExistingValues = true }), table);
 		}
 
 		// next (table [, index])
@@ -55,6 +55,7 @@ namespace MoonSharp.Interpreter.CoreLib
 		// The behavior of next is undefined if, during the traversal, you assign any value to a non-existent field in the table. 
 		// You may however modify existing fields. In particular, you may clear existing fields. 
 		[MoonSharpModuleMethod]
+		[ReturnsExistingValues]
 		public static DynValue next(ScriptExecutionContext executionContext, CallbackArguments args) 
 		{
 			DynValue table = args.AsType(0, "next", DataType.Table);
