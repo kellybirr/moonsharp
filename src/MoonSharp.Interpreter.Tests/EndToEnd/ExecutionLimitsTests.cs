@@ -738,5 +738,86 @@ namespace MoonSharp.Interpreter.Tests.EndToEnd
 			Assert.AreEqual(1.0, script.DoString(
 				"local f = function() return 1 end for i = 1, 50 do f = setmetatable({}, { __call = f }) end return f()").Number);
 		}
+
+		// These used to loop forever inside one library call, where no budget or cancellation looks.
+		[TestCase("getmetatable('').__pairs = pairs return string.gsub('x', 'x', pairs)")]
+		[TestCase("getmetatable('').__pairs = ipairs getmetatable('').__ipairs = pairs return string.gsub('x', 'x', pairs)")]
+		public void OwnMetamethod_CannotHangALibraryCall(string code)
+		{
+			Script script = new Script(CoreModules.Preset_SoftSandbox);
+			script.ExecutionLimits.MaxCallbackDepth = NESTING;
+			script.ExecutionLimits.InstructionBudget = 100000;
+			CancellationTokenSource cts = new CancellationTokenSource(2000);
+			script.ExecutionLimits.CancellationToken = cts.Token;
+
+			System.Exception error = null;
+			Thread thread = new Thread(() =>
+			{
+				try { script.DoString(code); }
+				catch (System.Exception ex) { error = ex; }
+			});
+			thread.IsBackground = true; // if it hangs, it doesn't hold up the runner
+			thread.Start();
+
+			Assert.IsTrue(thread.Join(10000), "still running: " + code);
+			Assert.IsInstanceOf<ScriptRuntimeException>(error);
+			StringAssert.Contains("loop in call", error.Message);
+		}
+
+		[Test]
+		public void ContextCall_FollowsCallMetamethodsUpToALimit()
+		{
+			Script script = new Script(CoreModules.Preset_SoftSandbox);
+			script.Globals["call"] = DynValue.NewCallback((ctx, args) => ctx.Call(args[0]));
+
+			Assert.AreEqual(1.0, script.DoString(
+				"local f = function() return 1 end for i = 1, 50 do f = setmetatable({}, { __call = f }) end return call(f)").Number);
+
+			ScriptRuntimeException ex = Assert.Throws<ScriptRuntimeException>(
+				() => script.DoString("local t = {} setmetatable(t, { __call = t }) call(t)"));
+			StringAssert.Contains("loop in call", ex.Message);
+
+			ex = Assert.Throws<ScriptRuntimeException>(() => script.DoString("call({})"));
+			StringAssert.Contains("attempt to call a table value", ex.Message);
+		}
+
+		// The tail call a library function asks for may be to a script function.
+		[Test]
+		public void ContextCall_FollowsATailCallToAScriptFunction()
+		{
+			Script script = new Script(CoreModules.Preset_SoftSandbox);
+			Assert.AreEqual("xy", script.DoString(
+				"getmetatable('').__pairs = function(s) return s .. 'y' end return (string.gsub('x', 'x', pairs))").String);
+		}
+
+		// No instruction runs and no callback nests here: without a step limit, these end the process.
+		[TestCase("tostring(setmetatable({}, { __tostring = tostring }))")]
+		[TestCase("pairs(setmetatable({}, { __pairs = pairs }))")]
+		[TestCase("ipairs(setmetatable({}, { __ipairs = ipairs }))")]
+		[TestCase("tostring(setmetatable({}, { __tostring = pairs, __pairs = tostring }))")]
+		[TestCase("pairs(setmetatable({}, { __pairs = ipairs, __ipairs = tostring, __tostring = pairs }))")]
+		[TestCase("local a, b = {}, {} setmetatable(a, { __call = b }) setmetatable(b, { __call = a }) a()")]
+		[TestCase("local a, b = {}, {} setmetatable(a, { __pairs = b, __call = pairs }) setmetatable(b, { __pairs = a, __call = pairs }) pairs(a)")]
+		[TestCase("getmetatable('').__pairs = pairs pairs('x')")]
+		[TestCase("local t = setmetatable({}, { __pairs = pairs }) return pcall(pairs, t)")]
+		[TestCase("local t = setmetatable({}, {}) getmetatable(t).__index = pairs getmetatable(t).__pairs = pairs return t.x")]
+		[TestCase("local t = setmetatable({}, {}) getmetatable(t).__add = pairs getmetatable(t).__pairs = pairs return t + 1")]
+		public void OwnMetamethod_LoopIsAnOrdinaryError(string code)
+		{
+			foreach (int? depth in new int?[] { null, NESTING })
+			{
+				Script script = new Script(CoreModules.Preset_SoftSandbox);
+				script.ExecutionLimits.MaxCallbackDepth = depth;
+
+				ScriptRuntimeException ex = Assert.Throws<ScriptRuntimeException>(() => script.DoString(code), code);
+				StringAssert.Contains("loop in call", ex.DecoratedMessage, code);
+
+				script = new Script(CoreModules.Preset_SoftSandbox);
+				script.ExecutionLimits.MaxCallbackDepth = depth;
+				DynValue res = script.DoString("return pcall(function() " + code + " end)");
+				Assert.IsFalse(res.Tuple[0].Boolean, code);
+				StringAssert.Contains("loop in call", res.Tuple[1].String, code);
+			}
+		}
 	}
 }

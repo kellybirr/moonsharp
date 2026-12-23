@@ -731,10 +731,20 @@ namespace MoonSharp.Interpreter.Execution.VM
 
 
 
+		/// <summary>
+		/// How many times one call may be passed on, by __call or by a CLR function that asks for a tail
+		/// call, before a function runs and returns. The same as for __index.
+		/// </summary>
+		internal const int MAX_CALL_STEPS = 100;
+
 		private int Internal_ExecCall(int argsCount, int instructionPtr, CallbackFunction handler = null,
 			CallbackFunction continuation = null, bool thisCall = false, string debugText = null, DynValue unwindHandler = null,
-			int metaCalls = 0)
+			int steps = 0)
 		{
+			// No instruction runs between the steps, so nothing else stops a function that is its own metamethod.
+			if (steps > MAX_CALL_STEPS)
+				throw ScriptRuntimeException.LoopInCall();
+
 			DynValue fn = m_ValueStack.Peek(argsCount);
 			CallStackItemFlags flags = (thisCall ? CallStackItemFlags.MethodCall : CallStackItemFlags.None);
 
@@ -795,7 +805,7 @@ namespace MoonSharp.Interpreter.Execution.VM
 
 				m_ExecutionStack.Pop();
 
-				return Internal_CheckForTailRequests(null, instructionPtr);
+				return Internal_CheckForTailRequests(null, instructionPtr, steps);
 			}
 			else if (fn.Type == DataType.Function)
 			{
@@ -816,9 +826,6 @@ namespace MoonSharp.Interpreter.Execution.VM
 			}
 
 			// fallback to __call metamethod
-			if (metaCalls >= 100) // same as for __index: a table can be its own __call
-				throw ScriptRuntimeException.LoopInCall();
-
 			var m = GetMetamethod(fn, "__call");
 
 			if (m != null && m.IsNotNil())
@@ -832,7 +839,7 @@ namespace MoonSharp.Interpreter.Execution.VM
 				for (int i = argsCount; i >= 0; i--)
 					m_ValueStack.Push(tmp[i]);
 
-				return Internal_ExecCall(argsCount + 1, instructionPtr, handler, continuation, metaCalls: metaCalls + 1);
+				return Internal_ExecCall(argsCount + 1, instructionPtr, handler, continuation, steps: steps + 1);
 			}
 
 			throw ScriptRuntimeException.AttemptToCallNonFunc(fn.Type, debugText);
@@ -899,7 +906,7 @@ namespace MoonSharp.Interpreter.Execution.VM
 
 
 
-		private int Internal_CheckForTailRequests(Instruction i, int instructionPtr)
+		private int Internal_CheckForTailRequests(Instruction i, int instructionPtr, int steps = 0)
 		{
 			DynValue tail = m_ValueStack.Peek(0);
 
@@ -914,7 +921,7 @@ namespace MoonSharp.Interpreter.Execution.VM
 				for (int ii = 0; ii < tcd.Args.Length; ii++)
 					m_ValueStack.Push(tcd.Args[ii]);
 
-				return Internal_ExecCall(tcd.Args.Length, instructionPtr, tcd.ErrorHandler, tcd.Continuation, false, null, tcd.ErrorHandlerBeforeUnwind);
+				return Internal_ExecCall(tcd.Args.Length, instructionPtr, tcd.ErrorHandler, tcd.Continuation, false, null, tcd.ErrorHandlerBeforeUnwind, steps + 1);
 			}
 			else if (tail.Type == DataType.YieldRequest)
 			{
