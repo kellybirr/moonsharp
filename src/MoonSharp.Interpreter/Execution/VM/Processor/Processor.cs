@@ -80,6 +80,9 @@ namespace MoonSharp.Interpreter.Execution.VM
 
 				m_CanYield = false;
 
+				int valueCount = m_ValueStack.Count;
+				int executionCount = m_ExecutionStack.Count;
+
 				try
 				{
 					int entrypoint = PushClrToScriptStackFrame(CallStackItemFlags.CallEntryPoint, function, args);
@@ -88,6 +91,13 @@ namespace MoonSharp.Interpreter.Execution.VM
 				finally
 				{
 					m_CanYield = true;
+
+					// An error leaves values, and sometimes frames, behind. The caller may catch it and go on.
+					if (m_ExecutionStack.Count > executionCount)
+						m_ExecutionStack.CropAtCount(executionCount);
+
+					if (m_ValueStack.Count > valueCount)
+						m_ValueStack.CropAtCount(valueCount);
 
 					if (stopwatch != null)
 						stopwatch.Dispose();

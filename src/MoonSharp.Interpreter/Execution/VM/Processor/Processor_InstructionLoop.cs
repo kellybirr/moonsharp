@@ -791,7 +791,7 @@ namespace MoonSharp.Interpreter.Execution.VM
 					ClrFunction = fn.Callback,
 					ReturnAddress = instructionPtr,
 					CallingSourceRef = sref,
-					BasePointer = -1,
+					BasePointer = m_ValueStack.Count - argsCount - 1, // an error drops the function and its arguments
 					ErrorHandler = handler,
 					Continuation = continuation,
 					ErrorHandlerBeforeUnwind = unwindHandler,
