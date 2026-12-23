@@ -314,9 +314,7 @@ namespace MoonSharp.Interpreter.Execution.VM
 
 						var cbargs = new DynValue[] { DynValue.NewString(ex.DecoratedMessage) };
 
-						DynValue handled = csi.ErrorHandler.Invoke(new ScriptExecutionContext(this, csi.ErrorHandler, GetCurrentSourceRef(instructionPtr)), cbargs);
-
-						m_ValueStack.Push(handled);
+						m_ValueStack.Push(InvokeErrorHandler(csi.ErrorHandler, cbargs, GetCurrentSourceRef(instructionPtr)));
 
 						goto repeat_execution;
 					}
@@ -337,6 +335,23 @@ namespace MoonSharp.Interpreter.Execution.VM
 
 		}
 
+
+		/// <summary>
+		/// Calls the function that turns an error into pcall's results. As in CheckErrorMessage, a
+		/// termination is given its location here.
+		/// </summary>
+		private DynValue InvokeErrorHandler(CallbackFunction handler, DynValue[] args, SourceRef sourceRef)
+		{
+			try
+			{
+				return handler.Invoke(new ScriptExecutionContext(this, handler, sourceRef), args);
+			}
+			catch (ScriptTerminationException ex)
+			{
+				ex.DecorateMessage(m_Script, sourceRef);
+				throw;
+			}
+		}
 
 		internal string PerformMessageDecorationBeforeUnwind(DynValue messageHandler, string decoratedMessage, SourceRef sourceRef)
 		{

@@ -739,6 +739,62 @@ namespace MoonSharp.Interpreter.Tests.EndToEnd
 				"local f = function() return 1 end for i = 1, 20 do f = setmetatable({}, { __call = f }) end return f()").Number);
 		}
 
+		// Each insert moves the whole list, but is only a few instructions.
+		[Test]
+		public void CancellationToken_StopsALoopOfSlowLibraryCalls()
+		{
+			Script script = new Script(CoreModules.Preset_SoftSandbox);
+			script.DoString("t = {} for i = 1, 600000 do t[i] = i end");
+			script.ExecutionLimits.CancellationToken = new CancellationTokenSource(200).Token;
+
+			ScriptTerminationException error = null;
+			Thread thread = new Thread(() => error = Assert.Throws<ScriptTerminationException>(
+				() => script.DoString("for i = 1, 1000 do table.insert(t, 1, 0) end")));
+			thread.IsBackground = true;
+			thread.Start();
+
+			// The VM's own next look at the token comes about a hundred inserts later, which takes far longer.
+			Assert.IsTrue(thread.Join(2500), "still running");
+			Assert.AreEqual("execution canceled by host deadline", error.Message);
+			StringAssert.IsMatch(@"^chunk_\d+:\(1,", error.DecoratedMessage);
+		}
+
+		// The next CLR call after the token is canceled doesn't run, however it is made.
+		[TestCase("cancel() mark()")]
+		[TestCase("cancel() pcall(mark)")]
+		[TestCase("pcall(function() cancel() mark() end) mark()")]
+		[TestCase("cancel() string.gsub('x', 'x', mark)")]
+		[TestCase("string.gsub('xx', 'x', function() cancel() mark() end)")]
+		[TestCase("table.sort({ 3, 2, 1 }, function(a, b) cancel() mark() return a < b end)")]
+		[TestCase("cancel() return setmetatable({}, { __index = mark }).x")]
+		[TestCase("cancel() return setmetatable({}, { __add = mark }) + 1")]
+		[TestCase("cancel() for x in mark do end")]
+		[TestCase("cancel() setmetatable({}, { __call = mark })()")]
+		[TestCase("coroutine.wrap(function() cancel() mark() end)()")]
+		[TestCase("coroutine.resume(coroutine.create(function() cancel() mark() end)) mark()")]
+		[TestCase("xpcall(function() cancel() error('e') end, mark)")]
+		[TestCase("pcall(function() cancel() local x = nil + 1 end) mark()")]
+		[TestCase("xpcall(function() cancel() local x = nil + 1 end, mark)")]
+		public void CancellationToken_IsCheckedBeforeEachClrCall(string code)
+		{
+			Script script = new Script(CoreModules.Preset_SoftSandbox);
+			CancellationTokenSource cts = new CancellationTokenSource();
+			script.ExecutionLimits.CancellationToken = cts.Token;
+
+			bool marked = false;
+			script.Globals["cancel"] = DynValue.NewCallback((ctx, args) => { cts.Cancel(); return DynValue.Nil; });
+			script.Globals["mark"] = DynValue.NewCallback((ctx, args) => { marked = true; return DynValue.Nil; });
+
+			ScriptTerminationException ex = Assert.Throws<ScriptTerminationException>(() => script.DoString(code), code);
+			Assert.AreEqual("execution canceled by host deadline", ex.Message, code);
+			StringAssert.IsMatch(@"^chunk_\d+:\(1,", ex.DecoratedMessage, code);
+			Assert.IsFalse(marked, code);
+
+			// and the Script works again with a new token
+			script.ExecutionLimits.CancellationToken = new CancellationTokenSource().Token;
+			Assert.AreEqual("3,1", script.DoString("local s, n = string.gsub('x', 'x', '3') return s .. ',' .. n").String, code);
+		}
+
 		// These used to loop forever inside one library call, where no budget or cancellation looks.
 		[TestCase("getmetatable('').__pairs = pairs return string.gsub('x', 'x', pairs)")]
 		[TestCase("getmetatable('').__pairs = ipairs getmetatable('').__ipairs = pairs return string.gsub('x', 'x', pairs)")]

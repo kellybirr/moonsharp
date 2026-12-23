@@ -60,6 +60,9 @@ namespace MoonSharp.Interpreter
 			if (limits == null)
 				return ClrCallback(executionContext, new CallbackArguments(args, isMethodCall));
 
+			// One library call can take long and is only an instruction or so.
+			limits.ThrowIfCanceled();
+
 			DynValue ret;
 
 			if (limits.MaxCallbackDepth.HasValue)

@@ -38,7 +38,9 @@ namespace MoonSharp.Interpreter
 		/// </summary>
 		public long? InstructionBudget { get; set; }
 
-		/// <summary>Checked every 1024 instructions; cancellation terminates the script.</summary>
+		/// <summary>
+		/// Checked every 1024 instructions and before each CLR function; cancellation terminates the script.
+		/// </summary>
 		public CancellationToken CancellationToken { get; set; }
 
 		/// <summary>
@@ -117,6 +119,13 @@ namespace MoonSharp.Interpreter
 
 			// The VM polls every 1024 instructions. These may step over its next poll.
 			if ((total >> 10) != (before >> 10) && CancellationToken.IsCancellationRequested)
+				throw Canceled();
+		}
+
+		/// <summary>Called before each CLR function, besides the VM's own check every 1024 instructions.</summary>
+		internal void ThrowIfCanceled()
+		{
+			if (CancellationToken.IsCancellationRequested)
 				throw Canceled();
 		}
 

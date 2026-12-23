@@ -44,8 +44,8 @@ catch (ScriptTerminationException ex)
 * `InstructionBudget` — max VM instructions for this `Script`; `null` = unlimited.
   Counting is cumulative until `ExecutionLimits.Reset()`. `Executed` reports the
   running count.
-* `CancellationToken` — checked every 1024 instructions, so a host can cancel on a
-  wall-clock timeout.
+* `CancellationToken` — checked every 1024 instructions and before each CLR function the
+  script calls, so a host can cancel on a wall-clock timeout.
 * `MaxStringLength` — the longest string the script may build, in characters. It is
   checked while the string is built, before the memory is taken.
 * `StringBudget` — total characters of every string the script builds, and of what it
@@ -139,6 +139,9 @@ Limitations worth knowing:
   step of `string.find`, `match`, `gmatch` and `gsub` counts as one instruction, so searching
   a million characters costs about a million. Nothing else is interrupted: not a blocking
   CLR callback of yours, nor one long library call, such as `table.sort` on a huge table.
+  A canceled script stops before its next CLR call, so it overruns by one such call at most.
+  The budget doesn't measure time: `table.insert(t, 1, x)` on a long list is slow and costs
+  a few instructions. Set a token if time matters.
   If you expose such callbacks, have them observe the same `CancellationToken`.
 * **The memory caps don't cover live call frames.** Recursion depth is bounded by the
   VM's fixed stacks, but 20,000 live calls with 100 locals each still take about 120 MB.
