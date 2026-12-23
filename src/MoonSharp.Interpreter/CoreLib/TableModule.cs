@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Runtime.ExceptionServices;
 using System.Text;
 
 namespace MoonSharp.Interpreter.CoreLib
@@ -72,21 +73,34 @@ namespace MoonSharp.Interpreter.CoreLib
 			for (int i = 1; i <= end; i++)
 				values.Add(vlist.Table.Get(i));
 
-			Exception error = null;
+			// List.Sort wraps or replaces what the comparer throws, so it is noted before Sort sees it.
+			ExceptionDispatchInfo error = null;
 
 			try
 			{
-				values.Sort((a, b) => SortComparer(executionContext, a, b, lt));
+				values.Sort((a, b) =>
+				{
+					try
+					{
+						return SortComparer(executionContext, a, b, lt);
+					}
+					catch (Exception ex) when (Note(ex, out error))
+					{
+						throw; // never reached
+					}
+				});
 			}
-			catch (InvalidOperationException ex)
+			catch (Exception) when (error != null)
 			{
-				if (ex.InnerException is ScriptRuntimeException || ex.InnerException is ScriptTerminationException)
-					error = ex.InnerException;
+			}
+			catch (InvalidOperationException)
+			{
+				// Sort's own complaint about the comparer. The order is then whatever it got to.
 			}
 
 			// Thrown from out here, it doesn't add to the stack when sorts are nested.
 			if (error != null)
-				throw error;
+				error.Throw();
 
 			for (int i = 0; i < values.Count; i++)
 			{
@@ -94,6 +108,13 @@ namespace MoonSharp.Interpreter.CoreLib
 			}
 
 			return vlist;
+		}
+
+		/// <summary>An exception filter that notes the exception and lets it pass.</summary>
+		private static bool Note(Exception ex, out ExceptionDispatchInfo noted)
+		{
+			noted = ExceptionDispatchInfo.Capture(ex);
+			return false;
 		}
 
 		private static int SortComparer(ScriptExecutionContext executionContext, DynValue a, DynValue b, DynValue lt)

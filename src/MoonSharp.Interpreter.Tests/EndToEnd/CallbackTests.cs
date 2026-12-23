@@ -1,3 +1,5 @@
+using System;
+using System.Collections.Generic;
 using NUnit.Framework;
 
 namespace MoonSharp.Interpreter.Tests.EndToEnd
@@ -80,6 +82,72 @@ namespace MoonSharp.Interpreter.Tests.EndToEnd
 					end)
 				end
 				return coroutine.wrap(run)()").Number);
+		}
+
+		private static Exception Termination()
+		{
+			Script script = new Script();
+			script.ExecutionLimits.InstructionBudget = 1;
+			return Assert.Throws<ScriptTerminationException>(() => script.DoString("return 1 + 1"));
+		}
+
+		private static void ThrowFromComparer(Exception ex)
+		{
+			throw ex;
+		}
+
+		// List.Sort wraps most of these, and takes an IndexOutOfRangeException for an inconsistent comparer.
+		[Test]
+		public void Sort_PassesOnWhateverItsComparerThrows()
+		{
+			Exception[] errors = new Exception[]
+			{
+				new InvalidOperationException("mine"), new ArgumentException("mine"), new IndexOutOfRangeException("mine"),
+				new NullReferenceException("mine"), new KeyNotFoundException("mine"), new OperationCanceledException("mine"),
+				new ScriptRuntimeException("mine"), Termination(),
+				new InvalidOperationException("mine", new ScriptRuntimeException("inner")),
+			};
+
+			foreach (Exception error in errors)
+			{
+				foreach (string comparer in new string[] { "throw", "function(a, b) return throw(a, b) end" })
+				{
+					Script script = NewScript();
+					int calls = 0;
+					script.Globals["throw"] = DynValue.NewCallback((ctx, args) =>
+					{
+						if (++calls > 12)
+							ThrowFromComparer(error);
+						return DynValue.NewBoolean(args[0].Number < args[1].Number);
+					});
+
+					script.DoString("t = { 8, 7, 6, 5, 4, 3, 2, 1 }");
+					Exception caught = Assert.Catch(() => script.DoString("table.sort(t, " + comparer + ")"));
+
+					Assert.AreSame(error, caught, comparer);
+					StringAssert.Contains("ThrowFromComparer", caught.StackTrace, comparer);
+					Assert.AreEqual("8,7,6,5,4,3,2,1", script.DoString("return table.concat(t, ',')").String, comparer);
+				}
+			}
+		}
+
+		[Test]
+		public void Sort_LeavesTheTableAloneWhenItsComparerFails()
+		{
+			Assert.AreEqual("false,8,7,6,5,4,3,2,1", NewScript().DoString(@"
+				local t, n = { 8, 7, 6, 5, 4, 3, 2, 1 }, 0
+				local ok = pcall(table.sort, t, function(a, b) n = n + 1 if n > 12 then error('e') end return a < b end)
+				return tostring(ok) .. ',' .. table.concat(t, ',')").String);
+		}
+
+		[Test]
+		public void Sort_StillSorts()
+		{
+			Assert.AreEqual("1,2,3,4,5,6,7,8|8,7,6,5,4,3,2,1|a,b,c", NewScript().DoString(@"
+				local t = { 3, 8, 1, 7, 2, 6, 5, 4 } local s = { 'c', 'a', 'b' }
+				table.sort(t) local r = table.concat(t, ',')
+				table.sort(t, function(a, b) return a > b end) table.sort(s)
+				return r .. '|' .. table.concat(t, ',') .. '|' .. table.concat(s, ',')").String);
 		}
 	}
 }
