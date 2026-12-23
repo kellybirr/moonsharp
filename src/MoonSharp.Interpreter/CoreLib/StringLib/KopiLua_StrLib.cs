@@ -394,10 +394,20 @@ namespace MoonSharp.Interpreter.CoreLib.StringLib
 
 		private static CharPtr match(MatchState ms, CharPtr s, CharPtr p)
 		{
-			s = new CharPtr(s);
-			p = new CharPtr(p);
 			if (ms.matchdepth-- == 0)
 				LuaLError(ms.L, "pattern too complex");
+
+			CharPtr res = do_match(ms, s, p);
+
+			ms.matchdepth++; /* only the levels still open count */
+			return res;
+		}
+
+
+		private static CharPtr do_match(MatchState ms, CharPtr s, CharPtr p)
+		{
+			s = new CharPtr(s);
+			p = new CharPtr(p);
 		init: /* using goto's to optimize tail recursion */
 			ms.steps.Add();
 			switch (p[0])

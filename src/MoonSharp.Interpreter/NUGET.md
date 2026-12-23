@@ -116,6 +116,8 @@ These limits are fixed and always on, and raise ordinary errors:
   Past that: "chunk has too many syntax levels".
 * `json.parse` and `json.serialize` take 200 levels, so a table that contains itself is an
   error.
+* A pattern may recurse 200 levels, as in standard Lua: about one for each optional or
+  repeated item or capture in it, however long the text. Past that: "pattern too complex".
 * One call may be passed on 20 times, by `__call` or by a library function that hands over
   to a metamethod. So `__pairs = pairs` is an error: "loop in call".
 
@@ -144,6 +146,9 @@ Limitations worth knowing:
   recurses without calling the script has to bound itself.
 
 With no limits set, only the fixed limits under *Nesting* apply, and performance is unchanged.
+Nothing then bounds how long a script runs, or how long one pattern backtracks: as in standard
+Lua, a short pattern such as `a*a*a*a*b` can take hours on a few hundred characters. Set a
+budget or a token to stop that.
 
 ---
 

@@ -23,6 +23,9 @@ namespace MoonSharp.Interpreter.Tests.EndToEnd
 			"string.find(string.rep('a', 100000), '%f[' .. string.rep('b', 100000) .. ']')",
 			"string.find(string.rep('a', 300000), string.rep('a', 150000) .. 'b', 1, true)",
 			"string.gsub(string.rep('a', 100000), '(b?)', string.rep('%1', 50000))",
+			"string.find(string.rep('a', 300), string.rep('a*', 6) .. 'b')",
+			"string.find(string.rep('a', 300), string.rep('.-', 6) .. 'b')",
+			"string.find(string.rep('a', 60), string.rep('a?', 60) .. string.rep('a', 60) .. 'b')",
 			"pcall(string.find, string.rep('(', 150000), '%b()')",
 			"pcall(function() string.gsub('x', 'x', function() string.find(string.rep('(', 150000), '%b()') end) end)",
 			"coroutine.wrap(function() string.find(string.rep('(', 150000), '%b()') end)()",
@@ -123,12 +126,64 @@ namespace MoonSharp.Interpreter.Tests.EndToEnd
 			}
 		}
 
+		// Only levels that are open at the same time count toward the matcher's limit. A lazy or greedy
+		// item that tries again and again stays at one level, however long the text.
+		[TestCase("(a .. ',b'):match('^(.-),')", "100000")]
+		[TestCase("(a .. ',b'):match('^.-,')", "100001")]
+		[TestCase("(a .. ',b'):match('^(.-),(.-)$')", "100000,1")]
+		[TestCase("(a .. 'b'):match('^a-b')", "100001")]
+		[TestCase("('b' .. a):match('^(.*)b')", "0")]
+		[TestCase("('b' .. a):match('^(.*)ba')", "0")]
+		[TestCase("(a .. 'b'):match('a*b')", "100001")]
+		[TestCase("(a .. 'b'):match('^(a+)b')", "100000")]
+		[TestCase("(a .. 'b' .. a):match('^(a-)b%1$')", "100000")]
+		[TestCase("(a .. '(' .. a .. ')b'):match('^.-(%b())b')", "100002")]
+		[TestCase("(a .. '(' .. a .. ')b'):match('^.*(%b())b')", "100002")]
+		[TestCase("(a .. ' FOX'):match('^.-%f[%u](%u+)')", "3")]
+		[TestCase("(a .. ' FOX'):match('^.*%f[%u](%u+)')", "3")]
+		[TestCase("(a .. 'x' .. a .. 'y'):match('^(.-)x(.-)y')", "100000,100000")]
+		[TestCase("a:gsub('^(.-)$', '%1%1')", "200000,1")]
+		[TestCase("(a .. ','):rep(2):gsub('(.-),', '<%1>')", "200004,2")]
+		[TestCase("(a .. ','):rep(2):gmatch('(.-),')()", "100000")]
+		public void LongText_Matches(string code, string expected)
+		{
+			foreach (bool limited in new bool[] { false, true })
+			{
+				Script script = new Script(CoreModules.Preset_SoftSandbox);
+
+				if (limited)
+					script.ExecutionLimits.InstructionBudget = 5000000;
+
+				Assert.AreEqual(expected, script.DoString(
+					"local a = string.rep('a', 100000) local r = { " + code + " } " +
+					"for i = 1, #r do r[i] = type(r[i]) == 'string' and #r[i] or r[i] end return table.concat(r, ',')").String, code);
+			}
+		}
+
+		// Each a? that matches holds its level open while the rest is tried. Standard Lua has the same limit.
+		[TestCase(199, true)]
+		[TestCase(200, false)]
+		[TestCase(5000, false)]
+		public void PatternThatRecurses_HasALimit(int items, bool matches)
+		{
+			Script script = new Script(CoreModules.Preset_SoftSandbox);
+			DynValue res = script.DoString("local n = " + items + " return pcall(string.match, string.rep('a', n), '^' .. string.rep('a?', n) .. '$')");
+
+			Assert.AreEqual(matches, res.Tuple[0].Boolean);
+			if (matches)
+				Assert.AreEqual(items, res.Tuple[1].String.Length);
+			else
+				StringAssert.EndsWith("pattern too complex", res.Tuple[1].String);
+		}
+
 		// The matcher calls itself for each item, up to a fixed limit, whatever the pattern's length.
 		[TestCase("string.rep('a?', 100000)", "pattern too complex")]
 		[TestCase("string.rep('a*', 100000)", "pattern too complex")]
 		[TestCase("string.rep('a-', 100000) .. 'b'", "pattern too complex")]
 		[TestCase("string.rep('()', 100000)", "too many captures")]
 		[TestCase("string.rep('(a', 100000)", "too many captures")]
+		[TestCase("string.rep('.-a', 100000)", "pattern too complex")]
+		[TestCase("string.rep('(a?)', 20) .. string.rep('a?a*a-', 100000)", "pattern too complex")]
 		public void LongPattern_IsAnOrdinaryError(string pattern, string expected)
 		{
 			Script script = new Script(CoreModules.Preset_SoftSandbox);
