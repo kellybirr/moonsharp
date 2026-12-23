@@ -16,8 +16,9 @@ namespace MoonSharp.Interpreter
 	/// and, for concurrency, only ever call <c>Cancel()</c> on an already-installed token source;
 	/// mutating the properties from another thread while a script runs is not supported.
 	///
-	/// Enforcement is by VM instruction, so it preempts only Lua code: a blocking or long-running
-	/// CLR callback the script invokes is not interrupted by the instruction counter. A host that
+	/// Enforcement is by VM instruction, and pattern matching and string.find count their steps as
+	/// instructions. Nothing else is preempted: a blocking or long-running CLR callback the script
+	/// invokes is not interrupted by the instruction counter. A host that
 	/// exposes such callbacks should make them observe <see cref="CancellationToken"/> (or their
 	/// own timeout) so a stuck callback cannot outlast the run.
 	///
@@ -31,7 +32,10 @@ namespace MoonSharp.Interpreter
 	/// </summary>
 	public sealed class ExecutionLimits
 	{
-		/// <summary>Max VM instructions across the Script's executions; null = unlimited.</summary>
+		/// <summary>
+		/// Max VM instructions across the Script's executions; null = unlimited. A step of the pattern
+		/// matcher counts as one.
+		/// </summary>
 		public long? InstructionBudget { get; set; }
 
 		/// <summary>Checked every 1024 instructions; cancellation terminates the script.</summary>
@@ -96,6 +100,34 @@ namespace MoonSharp.Interpreter
 			ExecutedInstructions = 0;
 			m_BuiltCharacters = 0;
 			m_AddedEntries = 0;
+		}
+
+		/// <summary>
+		/// Counts work done inside one library call as VM instructions, so that the budget and the token
+		/// apply there too. Call it only if <see cref="Enabled"/>.
+		/// </summary>
+		internal void CountSteps(int count)
+		{
+			long before = ExecutedInstructions;
+			long total = ExecutedInstructions = before + count;
+
+			long? budget = InstructionBudget;
+			if (budget.HasValue && total > budget.Value)
+				throw InstructionBudgetExceeded(budget.Value);
+
+			// The VM polls every 1024 instructions. These may step over its next poll.
+			if ((total >> 10) != (before >> 10) && CancellationToken.IsCancellationRequested)
+				throw Canceled();
+		}
+
+		internal static ScriptTerminationException InstructionBudgetExceeded(long budget)
+		{
+			return new ScriptTerminationException("instruction budget exceeded ({0} instructions)", budget);
+		}
+
+		internal static ScriptTerminationException Canceled()
+		{
+			return new ScriptTerminationException("execution canceled by host deadline");
 		}
 
 		/// <summary>Called before each entry into the VM. Pair it with <see cref="LeaveScript"/>.</summary>

@@ -58,9 +58,9 @@ namespace MoonSharp.Interpreter.Execution.VM
 						// InvalidOperationException; a single read is consistent within this check.
 						long? budget = limits.InstructionBudget;
 						if (budget.HasValue && total > budget.Value)
-							throw new ScriptTerminationException("instruction budget exceeded ({0} instructions)", budget.Value);
+							throw ExecutionLimits.InstructionBudgetExceeded(budget.Value);
 						if ((total & 1023) == 0 && limits.CancellationToken.IsCancellationRequested)
-							throw new ScriptTerminationException("execution canceled by host deadline");
+							throw ExecutionLimits.Canceled();
 					}
 
 					switch (i.OpCode)

@@ -133,8 +133,10 @@ Limitations worth knowing:
   enabled when execution begins, so installing a budget on an already-running,
   initially-unlimited execution takes effect on the *next* call. Cancelling an
   already-installed token mid-run does work.
-* **The instruction budget and cancellation preempt Lua code only.** A blocking
-  CLR callback the script invokes is not interrupted by the instruction counter.
+* **The instruction budget and cancellation preempt Lua code and pattern matching.** Each
+  step of `string.find`, `match`, `gmatch` and `gsub` counts as one instruction, so searching
+  a million characters costs about a million. Nothing else is interrupted: not a blocking
+  CLR callback of yours, nor one long library call, such as `table.sort` on a huge table.
   If you expose such callbacks, have them observe the same `CancellationToken`.
 * **The memory caps don't cover live call frames.** Recursion depth is bounded by the
   VM's fixed stacks, but 20,000 live calls with 100 locals each still take about 120 MB.
