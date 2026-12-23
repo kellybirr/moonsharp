@@ -247,7 +247,7 @@ namespace MoonSharp.Interpreter.Tests.EndToEnd
 		[TestCase("local t = { string.byte(string.rep('x', 1000), 1, -1) }")]
 		[TestCase("local t = {} for i = 1, 100 do t[i] = table.pack(1, 2, 3, 4, 5, 6, 7) end")]
 		[TestCase("return json.parse('[' .. string.rep('1,', 1000) .. '1]', false)")]
-		[TestCase("return json.parse(string.rep('[ ', 600) .. string.rep('] ', 600), false)")]
+		[TestCase("return json.parse('[ ' .. string.rep('[ ], ', 600) .. ']', false)")]
 		[TestCase("for i = 1, 100 do os.date('*t') end")]
 		[TestCase("local e = dynamic.prepare('${ 1, 2, 3, 4, 5, 6, 7 }') for i = 1, 100 do dynamic.eval(e) end")]
 		[TestCase("local s = '1' .. string.rep('+1', 200) for i = 1, 10 do dynamic.prepare(s) end")]
@@ -373,6 +373,243 @@ namespace MoonSharp.Interpreter.Tests.EndToEnd
 			AssertTerminates(script, "return string.rep('x', 600)", "string budget exceeded");
 			script.ExecutionLimits.Reset();
 			Assert.AreEqual(600.0, script.DoString(code).Number);
+		}
+
+		// The deepest nesting the host allows in the tests below.
+		private const int NESTING = 16;
+
+		private static Script NestingScript()
+		{
+			Script script = new Script(CoreModules.Preset_SoftSandbox | CoreModules.LoadMethods);
+			script.Options.DebugPrint = s => { };
+			script.ExecutionLimits.MaxCallbackDepth = NESTING;
+			return script;
+		}
+
+		// Without the limit, every one of these ends the process with a stack overflow.
+		[TestCase("xpcall(function() error('a') end, function() error('b') end)")]
+		[TestCase("local function f() string.gsub('x', 'x', f) end f()")]
+		[TestCase("local function f() pcall(string.gsub, 'x', 'x', f) end f()")]
+		[TestCase("local function f() table.sort({ 2, 1 }, f) end f()")]
+		[TestCase("local t = setmetatable({}, {}) getmetatable(t).__lt = function() table.sort({ t, t }) end table.sort({ t, t })")]
+		[TestCase("local t = setmetatable({}, {}) getmetatable(t).__tostring = function() print(t) return 'x' end print(t)")]
+		[TestCase("local t = setmetatable({}, {}) getmetatable(t).__len = function() return table.concat(t) end table.concat(t)")]
+		[TestCase("local function f() for k in setmetatable({}, { __iterator = f }) do end end f()")]
+		[TestCase("local function f() load(f) end f()")]
+		[TestCase("local function f() coroutine.wrap(f)() end f()")]
+		[TestCase("local function f() coroutine.resume(coroutine.create(f)) end f()")]
+		[TestCase("local function f() coroutine.wrap(function() string.gsub('x', 'x', f) end)() end f()")]
+		[TestCase("local t = {} for i = 1, 5000 do t[i] = pcall end pcall(table.unpack(t))")]
+		[TestCase("local t = {} for i = 1, 5000 do t[i] = xpcall end xpcall(table.unpack(t))")]
+		public void MaxCallbackDepth_StopsEndlessNesting(string code)
+		{
+			AssertTerminates(NestingScript(), code, "callback nesting limit exceeded (16 levels)");
+		}
+
+		// Each level holds a string or a list that no budget has counted yet.
+		[TestCase("local s = string.rep('x', 1000000) local function f() return (string.gsub(s, 'x$', f)) end f()")]
+		[TestCase("local s = string.rep('x', 1000000) local t = setmetatable({}, {}) getmetatable(t).__tostring = function() print(s, t) return 'x' end print(t)")]
+		[TestCase("local t = {} for i = 1, 100000 do t[i] = i end local function f() table.sort(t, f) end f()")]
+		public void MaxCallbackDepth_BoundsWhatNestedCallbacksHold(string code)
+		{
+			Script script = NestingScript();
+			script.ExecutionLimits.StringBudget = 64 * 1024 * 1024;
+			script.ExecutionLimits.TableEntryBudget = 2000000;
+			AssertTerminates(script, code, "callback nesting limit exceeded (16 levels)");
+		}
+
+		private const string NESTED_GSUB = "local function f(n) if n > 0 then string.gsub('x', 'x', function() f(n - 1) end) end end ";
+		private const string NESTED_RESUME = "local function f(n) if n > 0 then coroutine.wrap(f)(n - 1) end end ";
+
+		[TestCase(NESTED_GSUB)]
+		[TestCase(NESTED_RESUME)]
+		public void MaxCallbackDepth_AllowsExactlyThatManyLevels(string nest)
+		{
+			NestingScript().DoString(nest + "f(16)");
+			AssertTerminates(NestingScript(), nest + "f(17)", "callback nesting limit exceeded (16 levels)");
+		}
+
+		[TestCase("local function f(n) if n == 0 then return 'done' end local ok, v = pcall(f, n - 1) return v end return f(100)")]
+		[TestCase("local function f(n) if n == 0 then return 'done' end local ok, v = xpcall(function() return f(n - 1) end, tostring) return v end return f(100)")]
+		[TestCase("local function f(n) if n == 0 then return 'done' end return (f(n - 1)) end return f(5000)")]
+		[TestCase("return (string.gsub('DONE', '%u', function(c) return string.lower(string.format('%s', string.rep(c, 1))) end))")]
+		[TestCase("local t = { 'b-one', 'c-', 'a-d' } table.sort(t, function(a, b) return a:gsub('%w', string.upper) < b:gsub('%w', string.upper) end) return t[1]:gsub('a%-d', 'done')")]
+		[TestCase("local c = {} for i = 1, 100 do c[i] = coroutine.wrap(function() coroutine.yield() return 'done' end) c[i]() end return c[100]()")]
+		[TestCase("local mt = { __tostring = function(t) return t.s end } return tostring(setmetatable({ s = 'done' }, mt))")]
+		public void MaxCallbackDepth_LeavesOrdinaryCodeAlone(string code)
+		{
+			Assert.AreEqual("done", NestingScript().DoString(code).ToScalar().String, code);
+		}
+
+		// A callback that ended by an error is no longer nested, whoever caught the error.
+		[TestCase("local function g() pcall(string.gsub, 'x', 'x', function() error('e') end) end for i = 1, 100 do g() end")]
+		[TestCase("for i = 1, 100 do pcall(function() string.gsub('x', 'x', function() string.gsub('x', 'x', function() error('e') end) end) end) end")]
+		[TestCase("for i = 1, 100 do coroutine.resume(coroutine.create(function() error('e') end)) end")]
+		[TestCase("for i = 1, 100 do xpcall(function() error('e') end, function(m) return m end) end")]
+		[TestCase("for i = 1, 100 do local c = coroutine.create(function() coroutine.yield() end) coroutine.resume(c) coroutine.resume(c) coroutine.resume(c) end")]
+		public void MaxCallbackDepth_ComesBackDownAfterAnError(string code)
+		{
+			NestingScript().DoString(code + " " + NESTED_GSUB + "f(16)");
+		}
+
+		[Test]
+		public void MaxCallbackDepth_ComesBackDownAfterATermination()
+		{
+			Script script = NestingScript();
+			AssertTerminates(script, NESTED_GSUB + "f(17)", "callback nesting limit exceeded");
+			AssertTerminates(script, NESTED_RESUME + "f(17)", "callback nesting limit exceeded");
+			script.DoString(NESTED_GSUB + "f(16)");
+			script.DoString(NESTED_RESUME + "f(16)");
+		}
+
+		[Test]
+		public void MaxCallbackDepth_IsUnlimitedByDefault()
+		{
+			new Script(CoreModules.Preset_SoftSandbox).DoString(NESTED_GSUB + "f(60)");
+		}
+
+		// Each pair is repeated around a 1. Without the parser's limit, these end the process.
+		private static readonly string[][] s_Nesting = new string[][]
+		{
+			new string[] { "return ", "(", "1", ")" },
+			new string[] { "return ", "{", "1", "}" },
+			new string[] { "return ", "${", "1", "}" },
+			new string[] { "return ", "{a={[1]=", "1", "}}" },
+			new string[] { "return ", "- ", "1", "" },
+			new string[] { "return ", "not ", "1", "" },
+			new string[] { "return ", "|x| (", "1", ")" },
+			new string[] { "return ", "function() return ", "1", " end" },
+			new string[] { "", "local function f() ", "", " end" },
+			new string[] { "", "do ", "", " end" },
+			new string[] { "", "if a then ", "", " end" },
+			new string[] { "", "if a then else ", "", " end" },
+			new string[] { "", "while a do ", "", " end" },
+			new string[] { "", "repeat ", "", " until a" },
+			new string[] { "", "for i = 1, 2 do ", "", " end" },
+			new string[] { "", "for i in a do ", "", " end" },
+			new string[] { "f", "(f", "", ")" },
+			new string[] { "f", "{f", "", "}" },
+			new string[] { "return a", "[a", "", "]" },
+			// a chain inside a chain: neither is over a limit by itself
+			new string[] { "return ", string.Concat(Enumerable.Repeat("1 + ", 100)) + "(", "1", ")" },
+			new string[] { "return ", "(", "1", ")" + string.Concat(Enumerable.Repeat(" .. 1", 100)) },
+			new string[] { "f", string.Concat(Enumerable.Repeat(".a", 100)) + "(f", "", ")" },
+		};
+
+		private static readonly string[] s_Chains = new string[]
+		{
+			"1 + ", "1 - ", "1 * ", "1 / ", "1 % ", "1 ^ ", "1 .. ", "1 == ", "1 < ", "1 and ", "1 or ", "1 + 1 * ",
+		};
+
+		private static string Nest(string[] n, int levels)
+		{
+			return n[0] + string.Concat(Enumerable.Repeat(n[1], levels)) + n[2] + string.Concat(Enumerable.Repeat(n[3], levels));
+		}
+
+		private static void AssertTooDeep(string code)
+		{
+			const string message = "chunk has too many syntax levels";
+			string what = code.Substring(0, System.Math.Min(60, code.Length));
+
+			Script script = new Script(CoreModules.Preset_SoftSandbox | CoreModules.LoadMethods);
+			SyntaxErrorException ex = Assert.Throws<SyntaxErrorException>(() => script.LoadString(code), what);
+			StringAssert.Contains(message, ex.DecoratedMessage, what);
+			Assert.Throws<SyntaxErrorException>(() => script.DoString(code), what);
+
+			script.Globals["code"] = code;
+			DynValue loaded = script.DoString("return load(code)");
+			Assert.IsTrue(loaded.Tuple[0].IsNil(), what);
+			StringAssert.Contains(message, loaded.Tuple[1].String, what);
+
+			// a dynamic expression can't hold a function
+			if (code.StartsWith("return ") && !code.Contains("function") && !code.Contains("|"))
+			{
+				script.Globals["code"] = code.Substring(7);
+				StringAssert.Contains(message, script.DoString("return select(2, pcall(dynamic.eval, code))").String, what);
+				StringAssert.Contains(message, script.DoString("return select(2, pcall(dynamic.prepare, code))").String, what);
+			}
+		}
+
+		[Test]
+		public void Parser_RefusesDeepNesting()
+		{
+			foreach (string[] n in s_Nesting)
+			{
+				AssertTooDeep(Nest(n, 201));
+				AssertTooDeep(Nest(n, 50000));
+			}
+		}
+
+		[Test]
+		public void Parser_RefusesEndlessChains()
+		{
+			foreach (string term in s_Chains)
+				AssertTooDeep("return " + string.Concat(Enumerable.Repeat(term, 50000)) + "1");
+
+			AssertTooDeep("return -" + string.Concat(Enumerable.Repeat("1 ^ ", 50000)) + "1");
+			AssertTooDeep("return a" + string.Concat(Enumerable.Repeat(".b", 50000)));
+			AssertTooDeep("return a" + string.Concat(Enumerable.Repeat("[1]", 50000)));
+			AssertTooDeep("a" + string.Concat(Enumerable.Repeat("()", 50000)));
+			AssertTooDeep("a" + string.Concat(Enumerable.Repeat(":b()", 50000)));
+		}
+
+		[Test]
+		public void Parser_AcceptsRealisticCode()
+		{
+			Script script = new Script(CoreModules.Preset_SoftSandbox | CoreModules.LoadMethods);
+
+			for (int i = 0; i < 19; i++)
+				script.LoadString(Nest(s_Nesting[i], 90)); // a function takes two levels
+
+			foreach (string term in s_Chains)
+				script.LoadString("return " + string.Concat(Enumerable.Repeat(term, 900)) + "1");
+
+			Assert.AreEqual(1000.0, script.DoString("return " + string.Concat(Enumerable.Repeat("1 + ", 999)) + "1").Number);
+			Assert.AreEqual(1000, script.DoString("return " + string.Concat(Enumerable.Repeat("1 .. ", 999)) + "1").String.Length);
+			Assert.AreEqual(1000.0, script.DoString("return dynamic.eval('" + string.Concat(Enumerable.Repeat("1 + ", 999)) + "1')").Number);
+			Assert.AreEqual(5.0, script.DoString("a = {} a.a = a a.v = 5 return a" + string.Concat(Enumerable.Repeat(".a", 900)) + ".v").Number);
+
+			// Statements and list items side by side don't add up, however many there are.
+			script.DoString(string.Concat(Enumerable.Repeat("do local x = { 1 + 2 + 3, (4) } end ", 5000)));
+			script.DoString("local t = { " + string.Concat(Enumerable.Repeat("{ 1 + 2, 'a' .. 'b' }, ", 5000)) + " }");
+			script.DoString("local a = 1 if a == 0 then " + string.Concat(Enumerable.Repeat("elseif a == 2 then ", 5000)) + " end");
+		}
+
+		[Test]
+		public void Json_RefusesDeepNesting()
+		{
+			Script script = new Script(CoreModules.Preset_SoftSandbox);
+			script.Globals["nest"] = (System.Func<int, string>)(n => string.Concat(Enumerable.Repeat("[ ", n)) + string.Concat(Enumerable.Repeat(" ]", n)));
+
+			foreach (string code in new string[]
+			{
+				"local t = {} t[1] = t return json.serialize(t)",
+				"local t = {} t.a = t return json.serialize(t)",
+				"local t = {} t[1] = t t[2] = t return json.serialize(t)",
+				"local t = {} for i = 1, 200 do t = { t } end return json.serialize(t)",
+				"return json.parse(nest(201), false)",
+				"return json.parse(nest(50000), false)",
+				"return json.parse(string.rep('{ \"a\": ', 50000), false)",
+			})
+			{
+				DynValue res = script.DoString("return pcall(function() " + code + " end)");
+				Assert.IsFalse(res.Tuple[0].Boolean, code);
+				StringAssert.Contains("more than 200 levels deep", res.Tuple[1].String, code);
+			}
+
+			Assert.AreEqual(400.0, script.DoString("return #json.serialize({ json.parse(nest(199), false) })").Number);
+		}
+
+		[Test]
+		public void CallMetamethod_LoopIsAnOrdinaryError()
+		{
+			Script script = new Script(CoreModules.Preset_SoftSandbox);
+			DynValue res = script.DoString("local t = {} setmetatable(t, { __call = t }) return pcall(function() t() end)");
+			Assert.IsFalse(res.Tuple[0].Boolean);
+			StringAssert.Contains("loop in call", res.Tuple[1].String);
+
+			Assert.AreEqual(1.0, script.DoString(
+				"local f = function() return 1 end for i = 1, 50 do f = setmetatable({}, { __call = f }) end return f()").Number);
 		}
 	}
 }

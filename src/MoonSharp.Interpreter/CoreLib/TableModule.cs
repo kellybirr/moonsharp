@@ -71,6 +71,8 @@ namespace MoonSharp.Interpreter.CoreLib
 			for (int i = 1; i <= end; i++)
 				values.Add(vlist.Table.Get(i));
 
+			Exception error = null;
+
 			try
 			{
 				values.Sort((a, b) => SortComparer(executionContext, a, b, lt));
@@ -78,8 +80,12 @@ namespace MoonSharp.Interpreter.CoreLib
 			catch (InvalidOperationException ex)
 			{
 				if (ex.InnerException is ScriptRuntimeException || ex.InnerException is ScriptTerminationException)
-					throw ex.InnerException;
+					error = ex.InnerException;
 			}
+
+			// Thrown from out here, it doesn't add to the stack when sorts are nested.
+			if (error != null)
+				throw error;
 
 			for (int i = 0; i < values.Count; i++)
 			{

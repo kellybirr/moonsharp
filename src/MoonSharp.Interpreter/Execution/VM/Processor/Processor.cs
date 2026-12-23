@@ -136,6 +136,7 @@ namespace MoonSharp.Interpreter.Execution.VM
 		{
 			m_ExecutionNesting -= 1;
 			m_OwningThreadID = -1;
+			m_Script.ExecutionLimits.LeaveScript();
 
 			if (m_Parent != null)
 			{
@@ -163,6 +164,8 @@ namespace MoonSharp.Interpreter.Execution.VM
 				string msg = string.Format("Cannot enter the same MoonSharp processor from two different threads : {0} and {1}", m_OwningThreadID, threadID);
 				throw new InvalidOperationException(msg);
 			}
+
+			m_Script.ExecutionLimits.EnterScript();
 
 			m_OwningThreadID = threadID;
 

@@ -485,7 +485,7 @@ namespace MoonSharp.Interpreter
 			}
 			else if (function.Type == DataType.ClrFunction)
 			{
-				return function.Callback.ClrCallback(this.CreateDynamicExecutionContext(function.Callback), new CallbackArguments(args, false));
+				return function.Callback.Invoke(this.CreateDynamicExecutionContext(function.Callback), args);
 			}
 
 			return m_MainProcessor.Call(function, args);

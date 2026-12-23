@@ -29,6 +29,7 @@ script.ExecutionLimits.CancellationToken = cts.Token;
 script.ExecutionLimits.MaxStringLength = 1_000_000;
 script.ExecutionLimits.StringBudget = 50_000_000;
 script.ExecutionLimits.TableEntryBudget = 1_000_000;
+script.ExecutionLimits.MaxCallbackDepth = 16;
 
 try
 {
@@ -51,8 +52,11 @@ catch (ScriptTerminationException ex)
   takes 2 bytes.
 * `TableEntryBudget` — total new table entries. Every new table and every new
   function counts as one too; overwriting an entry is free.
+* `MaxCallbackDepth` — how many callbacks may be running inside one another: a
+  `string.gsub` callback that calls `string.gsub` with a callback, and so on. See
+  *Nesting* below.
 
-All five are `null` or unset (unlimited) by default, and `Reset()` clears every
+All six are `null` or unset (unlimited) by default, and `Reset()` clears every
 counter.
 
 ### Choosing the memory caps
@@ -89,6 +93,28 @@ Three things to know:
 * `MaxStringLength` applies to strings the script builds. It can still read a longer one
   the host supplies.
 
+### Nesting
+
+Each callback that runs inside another one takes stack from the calling thread, and .NET
+ends the process when that runs out. `MaxCallbackDepth` stops the script first. It counts
+the places where the library calls back into the script: `string.gsub`, `table.sort`,
+`__tostring`, an `xpcall` handler that itself fails, `coroutine.resume` and `wrap`,
+`load` with a function, and your own CLR functions that call one. Script functions calling
+each other don't count, nor does `pcall` over one, however deep. It also limits how many
+half-built strings and lists nested callbacks can hold, which no budget has counted yet.
+
+16 is plenty for ordinary scripts. With a limit of 16, the worst case measured needs about
+500 KB of stack; with none, a failing `xpcall` handler overflows 1.5 MB after about 90 levels.
+
+These limits are fixed and always on, and raise ordinary errors:
+
+* Source may nest 200 levels of blocks and expressions, as in standard Lua. One chain, such
+  as `a .. b .. c` or `a.b.c`, may have about 2,000 terms, less the nesting around it.
+  Past that: "chunk has too many syntax levels".
+* `json.parse` and `json.serialize` take 200 levels, so a table that contains itself is an
+  error.
+* 100 tables may be chained through `__call`, as for `__index`.
+
 ### Behaviour
 
 **Script code cannot intercept termination.** `ScriptTerminationException`
@@ -108,10 +134,10 @@ Limitations worth knowing:
   If you expose such callbacks, have them observe the same `CancellationToken`.
 * **The memory caps don't cover live call frames.** Recursion depth is bounded by the
   VM's fixed stacks, but 20,000 live calls with 100 locals each still take about 120 MB.
-* **Native stack overflow is not covered.** Some scripts can recurse inside the
-  interpreter itself, which ends the process.
+* **`MaxCallbackDepth` doesn't see recursion inside your own CLR code.** A CLR function that
+  recurses without calling the script has to bound itself.
 
-With no limits set, behaviour and performance are unchanged.
+With no limits set, only the fixed limits under *Nesting* apply, and performance is unchanged.
 
 ---
 

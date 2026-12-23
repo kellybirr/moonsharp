@@ -55,7 +55,21 @@ namespace MoonSharp.Interpreter
 					isMethodCall = (args.Count > 0 && args[0].Type == DataType.UserData);
 			}
 
-			return ClrCallback(executionContext, new CallbackArguments(args, isMethodCall));
+			ExecutionLimits limits = executionContext != null ? executionContext.GetScript().ExecutionLimits : null;
+
+			if (limits == null || !limits.MaxCallbackDepth.HasValue)
+				return ClrCallback(executionContext, new CallbackArguments(args, isMethodCall));
+
+			limits.EnterClrFunction();
+
+			try
+			{
+				return ClrCallback(executionContext, new CallbackArguments(args, isMethodCall));
+			}
+			finally
+			{
+				limits.LeaveClrFunction();
+			}
 		}
 
 		/// <summary>

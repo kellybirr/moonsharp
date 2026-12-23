@@ -62,6 +62,14 @@ namespace MoonSharp.Interpreter.Tree
 
 		internal static Expression SubExpr(ScriptLoadingContext lcontext, bool isPrimary)
 		{
+			int outerDepth = lcontext.EnterLevel();
+			Expression e = ParseSubExpr(lcontext, isPrimary);
+			lcontext.LeaveLevel(outerDepth);
+			return e;
+		}
+
+		private static Expression ParseSubExpr(ScriptLoadingContext lcontext, bool isPrimary)
+		{
 			Expression e = null;
 
 			Token T = lcontext.Lexer.Current;
@@ -87,6 +95,7 @@ namespace MoonSharp.Interpreter.Tree
 						T = lcontext.Lexer.Current;
 					}
 
+					lcontext.AddTreeDepth(powerChain.Count);
 					e = powerChain[powerChain.Count - 1];
 
 					for (int i = powerChain.Count - 2; i >= 0; i--)
@@ -109,9 +118,11 @@ namespace MoonSharp.Interpreter.Tree
 				object chain = BinaryOperatorExpression.BeginOperatorChain();
 
 				BinaryOperatorExpression.AddExpressionToChain(chain, e);
+				int operators = 0;
 
 				while (T.IsBinaryOperator())
 				{
+					++operators;
 					BinaryOperatorExpression.AddOperatorToChain(chain, T);
 					lcontext.Lexer.Next();
 					Expression right = SubExpr(lcontext, false);
@@ -119,6 +130,7 @@ namespace MoonSharp.Interpreter.Tree
 					T = lcontext.Lexer.Current;
 				}
 
+				lcontext.AddTreeDepth(operators);
 				e = BinaryOperatorExpression.CommitOperatorChain(chain, lcontext);
 			}
 
@@ -210,6 +222,8 @@ namespace MoonSharp.Interpreter.Tree
 					default:
 						return e;
 				}
+
+				lcontext.AddTreeDepth(1);
 			}
 		}
 

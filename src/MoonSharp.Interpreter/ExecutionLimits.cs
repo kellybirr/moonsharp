@@ -26,6 +26,8 @@ namespace MoonSharp.Interpreter
 	/// tables, functions and the rest. Set all three. They are read where the memory is taken, not
 	/// in the instruction loop, so they apply as soon as they are set. The two budgets are
 	/// cumulative: they count what was built, not what is still held, and count nothing while null.
+	/// <see cref="MaxCallbackDepth"/> bounds what callbacks running inside one another can hold, and
+	/// keeps them from using up the thread's stack.
 	/// </summary>
 	public sealed class ExecutionLimits
 	{
@@ -56,6 +58,16 @@ namespace MoonSharp.Interpreter
 		/// </summary>
 		public long? TableEntryBudget { get; set; }
 
+		/// <summary>
+		/// How many times CLR code may be calling back into the script at once; null = unlimited. Each level
+		/// is a callback that runs inside another one: from string.gsub, table.sort, __tostring, a failing
+		/// xpcall handler, coroutine.resume and the like. Script functions calling each other don't count,
+		/// nor does pcall over one. CLR functions that call each other directly, with no script function
+		/// between, are held to the same number. Every level takes thread stack, and running out of that
+		/// ends the process, so set this for scripts you don't trust.
+		/// </summary>
+		public int? MaxCallbackDepth { get; set; }
+
 		// What other allocations cost in table entries. An entry takes about 200 bytes on 64-bit.
 		private const int VALUES_PER_ENTRY = 4;       // a DynValue and its slot: about 50 bytes
 		private const int FREE_LIST_LENGTH = 32;      // ordinary argument lists are not counted
@@ -65,6 +77,8 @@ namespace MoonSharp.Interpreter
 		internal long ExecutedInstructions;
 		private long m_BuiltCharacters;
 		private long m_AddedEntries;
+		private int m_ScriptDepth; // calls into the VM in progress; the first one is the host's
+		private int m_ClrDepth;    // CLR functions in progress
 
 		/// <summary>Instructions executed since construction or the last Reset().</summary>
 		public long Executed { get { return ExecutedInstructions; } }
@@ -80,6 +94,40 @@ namespace MoonSharp.Interpreter
 			ExecutedInstructions = 0;
 			m_BuiltCharacters = 0;
 			m_AddedEntries = 0;
+		}
+
+		/// <summary>Called before each entry into the VM. Pair it with <see cref="LeaveScript"/>.</summary>
+		internal void EnterScript()
+		{
+			if (MaxCallbackDepth.HasValue && m_ScriptDepth > MaxCallbackDepth.Value)
+				throw CallbackDepthExceeded();
+
+			++m_ScriptDepth;
+		}
+
+		internal void LeaveScript()
+		{
+			--m_ScriptDepth;
+		}
+
+		/// <summary>Called before each CLR function. Pair it with <see cref="LeaveClrFunction"/>.</summary>
+		internal void EnterClrFunction()
+		{
+			// Normally each one is called by the VM. The ones beyond that were called by another CLR function.
+			if (MaxCallbackDepth.HasValue && m_ClrDepth - m_ScriptDepth >= MaxCallbackDepth.Value)
+				throw CallbackDepthExceeded();
+
+			++m_ClrDepth;
+		}
+
+		internal void LeaveClrFunction()
+		{
+			--m_ClrDepth;
+		}
+
+		private ScriptTerminationException CallbackDepthExceeded()
+		{
+			return new ScriptTerminationException("callback nesting limit exceeded ({0} levels)", MaxCallbackDepth.Value);
 		}
 
 		/// <summary>

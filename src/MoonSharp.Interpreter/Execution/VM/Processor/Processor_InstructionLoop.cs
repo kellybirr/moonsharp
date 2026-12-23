@@ -379,6 +379,12 @@ namespace MoonSharp.Interpreter.Execution.VM
 				CheckErrorMessage((long)innerEx.Message.Length + 1 + decoratedMessage.Length, false, sourceRef);
 				return innerEx.Message + "\n" + decoratedMessage;
 			}
+			catch (ScriptTerminationException innerEx)
+			{
+				// Outside the loop's own try block, as in CheckErrorMessage.
+				innerEx.DecorateMessage(m_Script, sourceRef);
+				throw;
+			}
 
 			return decoratedMessage;
 		}
@@ -730,7 +736,8 @@ namespace MoonSharp.Interpreter.Execution.VM
 
 
 		private int Internal_ExecCall(int argsCount, int instructionPtr, CallbackFunction handler = null,
-			CallbackFunction continuation = null, bool thisCall = false, string debugText = null, DynValue unwindHandler = null)
+			CallbackFunction continuation = null, bool thisCall = false, string debugText = null, DynValue unwindHandler = null,
+			int metaCalls = 0)
 		{
 			DynValue fn = m_ValueStack.Peek(argsCount);
 			CallStackItemFlags flags = (thisCall ? CallStackItemFlags.MethodCall : CallStackItemFlags.None);
@@ -785,18 +792,11 @@ namespace MoonSharp.Interpreter.Execution.VM
 					Flags = flags,
 				});
 
-				try
-				{
-					var ret = fn.Callback.Invoke(new ScriptExecutionContext(this, fn.Callback, sref), args,
-						isMethodCall: thisCall);
-					m_Script.ExecutionLimits.ChargeStrings(ret);
-					m_ValueStack.RemoveLast(argsCount + 1);
-					m_ValueStack.Push(ret);
-				}
-				catch
-				{
-					throw;
-				}
+				var ret = fn.Callback.Invoke(new ScriptExecutionContext(this, fn.Callback, sref), args,
+					isMethodCall: thisCall);
+				m_Script.ExecutionLimits.ChargeStrings(ret);
+				m_ValueStack.RemoveLast(argsCount + 1);
+				m_ValueStack.Push(ret);
 
 				m_ExecutionStack.Pop();
 
@@ -821,6 +821,9 @@ namespace MoonSharp.Interpreter.Execution.VM
 			}
 
 			// fallback to __call metamethod
+			if (metaCalls >= 100) // same as for __index: a table can be its own __call
+				throw ScriptRuntimeException.LoopInCall();
+
 			var m = GetMetamethod(fn, "__call");
 
 			if (m != null && m.IsNotNil())
@@ -834,7 +837,7 @@ namespace MoonSharp.Interpreter.Execution.VM
 				for (int i = argsCount; i >= 0; i--)
 					m_ValueStack.Push(tmp[i]);
 
-				return Internal_ExecCall(argsCount + 1, instructionPtr, handler, continuation);
+				return Internal_ExecCall(argsCount + 1, instructionPtr, handler, continuation, metaCalls: metaCalls + 1);
 			}
 
 			throw ScriptRuntimeException.AttemptToCallNonFunc(fn.Type, debugText);
