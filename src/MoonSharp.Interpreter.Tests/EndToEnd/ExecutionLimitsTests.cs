@@ -736,7 +736,7 @@ namespace MoonSharp.Interpreter.Tests.EndToEnd
 			StringAssert.Contains("loop in call", res.Tuple[1].String);
 
 			Assert.AreEqual(1.0, script.DoString(
-				"local f = function() return 1 end for i = 1, 50 do f = setmetatable({}, { __call = f }) end return f()").Number);
+				"local f = function() return 1 end for i = 1, 20 do f = setmetatable({}, { __call = f }) end return f()").Number);
 		}
 
 		// These used to loop forever inside one library call, where no budget or cancellation looks.
@@ -771,7 +771,7 @@ namespace MoonSharp.Interpreter.Tests.EndToEnd
 			script.Globals["call"] = DynValue.NewCallback((ctx, args) => ctx.Call(args[0]));
 
 			Assert.AreEqual(1.0, script.DoString(
-				"local f = function() return 1 end for i = 1, 50 do f = setmetatable({}, { __call = f }) end return call(f)").Number);
+				"local f = function() return 1 end for i = 1, 20 do f = setmetatable({}, { __call = f }) end return call(f)").Number);
 
 			ScriptRuntimeException ex = Assert.Throws<ScriptRuntimeException>(
 				() => script.DoString("local t = {} setmetatable(t, { __call = t }) call(t)"));

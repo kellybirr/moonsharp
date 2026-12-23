@@ -116,7 +116,7 @@ These limits are fixed and always on, and raise ordinary errors:
   Past that: "chunk has too many syntax levels".
 * `json.parse` and `json.serialize` take 200 levels, so a table that contains itself is an
   error.
-* One call may be passed on 100 times, by `__call` or by a library function that hands over
+* One call may be passed on 20 times, by `__call` or by a library function that hands over
   to a metamethod. So `__pairs = pairs` is an error: "loop in call".
 
 ### Behaviour

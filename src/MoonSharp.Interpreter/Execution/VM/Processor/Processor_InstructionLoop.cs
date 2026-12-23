@@ -733,9 +733,10 @@ namespace MoonSharp.Interpreter.Execution.VM
 
 		/// <summary>
 		/// How many times one call may be passed on, by __call or by a CLR function that asks for a tail
-		/// call, before a function runs and returns. The same as for __index.
+		/// call, before a function runs and returns. Each step takes thread stack, so a script could use
+		/// the whole allowance again in every nested callback.
 		/// </summary>
-		internal const int MAX_CALL_STEPS = 100;
+		internal const int MAX_CALL_STEPS = 20;
 
 		private int Internal_ExecCall(int argsCount, int instructionPtr, CallbackFunction handler = null,
 			CallbackFunction continuation = null, bool thisCall = false, string debugText = null, DynValue unwindHandler = null,
