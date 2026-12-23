@@ -25,6 +25,9 @@ namespace MoonSharp.Interpreter.CoreLib
 
 			Table t = s.Table;
 
+			// The range can be far longer than the table.
+			executionContext.GetScript().ExecutionLimits.ChargeValueList((long)ij - ii + 1);
+
 			DynValue[] v = new DynValue[ij - ii + 1];
 
 			int tidx = 0;
@@ -59,6 +62,10 @@ namespace MoonSharp.Interpreter.CoreLib
 
 			int end = GetTableLength(executionContext, vlist);
 
+			// __len can claim any length. Up to the real one, the list is no larger than the table.
+			if (end > vlist.Table.Length)
+				executionContext.GetScript().ExecutionLimits.ChargeValueList(end);
+
 			List<DynValue> values = new List<DynValue>();
 
 			for (int i = 1; i <= end; i++)
@@ -70,7 +77,7 @@ namespace MoonSharp.Interpreter.CoreLib
 			}
 			catch (InvalidOperationException ex)
 			{
-				if (ex.InnerException is ScriptRuntimeException)
+				if (ex.InnerException is ScriptRuntimeException || ex.InnerException is ScriptTerminationException)
 					throw ex.InnerException;
 			}
 
@@ -225,6 +232,7 @@ namespace MoonSharp.Interpreter.CoreLib
 			if (end < start)
 				return DynValue.NewString(string.Empty);
 
+			ExecutionLimits limits = executionContext.GetScript().ExecutionLimits;
 			StringBuilder sb = new StringBuilder();
 
 			for (int i = start; i <= end; i++)
@@ -235,6 +243,8 @@ namespace MoonSharp.Interpreter.CoreLib
 					throw new ScriptRuntimeException("invalid value ({1}) at index {0} in table for 'concat'", i, v.Type.ToLuaTypeString());
 
 				string s = v.ToPrintString();
+
+				limits.CheckStringLength((long)sb.Length + (i != start ? sep.Length : 0) + s.Length);
 
 				if (i != start)
 					sb.Append(sep);

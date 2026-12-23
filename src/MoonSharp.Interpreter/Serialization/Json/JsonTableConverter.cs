@@ -23,7 +23,7 @@ namespace MoonSharp.Interpreter.Serialization.Json
 		public static string TableToJson(this Table table)
 		{
 			StringBuilder sb = new StringBuilder();
-			TableToJson(sb, table);
+			TableToJson(sb, table, null);
 			return sb.ToString();
 		}
 
@@ -32,7 +32,8 @@ namespace MoonSharp.Interpreter.Serialization.Json
 		/// </summary>
 		/// <param name="sb">The sb.</param>
 		/// <param name="table">The table.</param>
-		private static void TableToJson(StringBuilder sb, Table table)
+		/// <param name="limits">The string limits to apply, or null for none.</param>
+		private static void TableToJson(StringBuilder sb, Table table, ExecutionLimits limits)
 		{
 			bool first = true;
 
@@ -46,9 +47,9 @@ namespace MoonSharp.Interpreter.Serialization.Json
 						if (!first)
 							sb.Append(',');
 
-						ValueToJson(sb, pair.Key);
+						ValueToJson(sb, pair.Key, limits);
 						sb.Append(':');
-						ValueToJson(sb, pair.Value);
+						ValueToJson(sb, pair.Value, limits);
 
 						first = false;
 					}
@@ -66,7 +67,7 @@ namespace MoonSharp.Interpreter.Serialization.Json
 						if (!first)
 							sb.Append(',');
 
-						ValueToJson(sb, value);
+						ValueToJson(sb, value, limits);
 
 						first = false;
 					}
@@ -80,16 +81,32 @@ namespace MoonSharp.Interpreter.Serialization.Json
 		/// </summary>
 		public static string ObjectToJson(object obj)
 		{
+			return ObjectToJson(obj, null);
+		}
+
+		/// <summary>
+		/// Converts a generic object to JSON for a script, within its string limits. A small table that
+		/// holds another one many times over can come out as a huge string.
+		/// </summary>
+		internal static string ObjectToJson(object obj, ExecutionLimits limits)
+		{
 			DynValue v = ObjectValueConverter.SerializeObjectToDynValue(null, obj, JsonNull.Create(), JsonEmptyArray.Create());
 			StringBuilder sb = new StringBuilder();
-			ValueToJson(sb, v);
+			ValueToJson(sb, v, limits);
+
+			if (limits != null)
+				limits.CheckStringLength(sb.Length); // the closing brackets
+
 			return sb.ToString();
 		}
 
 
 
-		private static void ValueToJson(StringBuilder sb, DynValue value)
+		private static void ValueToJson(StringBuilder sb, DynValue value, ExecutionLimits limits)
 		{
+			if (limits != null)
+				limits.CheckStringLength((long)sb.Length + (value.Type == DataType.String && value.String != null ? value.String.Length : 0));
+
 			switch (value.Type)
 			{
 				case DataType.Boolean:
@@ -99,10 +116,13 @@ namespace MoonSharp.Interpreter.Serialization.Json
 					sb.Append(value.Number.ToString("r"));
 					break;
 				case DataType.String:
-					sb.Append(EscapeString(value.String ?? ""));
+					string escaped = EscapeString(value.String ?? "");
+					if (limits != null)
+						limits.CheckStringLength((long)sb.Length + escaped.Length);
+					sb.Append(escaped);
 					break;
 				case DataType.Table:
-					TableToJson(sb, value.Table);
+					TableToJson(sb, value.Table, limits);
 					break;
 				case DataType.UserData:
 					sb.Append(JsonEmptyArray.IsJsonEmptyArray(value) ? "[]" : "null");

@@ -92,7 +92,7 @@ namespace MoonSharp.Interpreter
 		public ScriptOptions Options { get; private set; }
 
 		/// <summary>
-		/// Execution limits (instruction budget / cancellation) enforced by the VM loop.
+		/// Limits on instructions, cancellation and memory for this script.
 		/// </summary>
 		public ExecutionLimits ExecutionLimits { get { return m_ExecutionLimits; } }
 

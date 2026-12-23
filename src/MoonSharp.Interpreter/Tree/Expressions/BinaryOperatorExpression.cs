@@ -363,6 +363,7 @@ namespace MoonSharp.Interpreter.Tree.Expressions
 				if (s1 == null || s2 == null)
 					throw new DynamicExpressionException("Attempt to perform concatenation on non-strings.");
 
+				context.GetScript().ExecutionLimits.CheckStringLength((long)s1.Length + s2.Length);
 				return DynValue.NewString(s1 + s2);
 			}
 			else

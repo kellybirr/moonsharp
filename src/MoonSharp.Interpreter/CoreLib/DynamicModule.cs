@@ -40,6 +40,7 @@ namespace MoonSharp.Interpreter.CoreLib
 				else
 				{
 					DynValue vs = args.AsType(0, "dynamic.eval", DataType.String, false);
+					executionContext.GetScript().ExecutionLimits.ChargeSource(vs.String);
 					DynamicExpression expr = executionContext.GetScript().CreateDynamicExpression(vs.String);
 					return expr.Evaluate(executionContext);
 				}
@@ -56,6 +57,7 @@ namespace MoonSharp.Interpreter.CoreLib
 			try
 			{
 				DynValue vs = args.AsType(0, "dynamic.prepare", DataType.String, false);
+				executionContext.GetScript().ExecutionLimits.ChargeSource(vs.String);
 				DynamicExpression expr = executionContext.GetScript().CreateDynamicExpression(vs.String);
 				return UserData.Create(new DynamicExprWrapper() { Expr = expr });
 			}

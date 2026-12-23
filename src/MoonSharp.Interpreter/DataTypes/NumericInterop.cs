@@ -136,7 +136,7 @@ namespace MoonSharp.Interpreter
 		/// pcall-catchable <see cref="ScriptRuntimeException"/> stock Lua would, reporting the
 		/// offending operand in Lua type terms.
 		/// </summary>
-		internal static DynValue Concat(DynValue a, DynValue b)
+		internal static DynValue Concat(ScriptExecutionContext executionContext, DynValue a, DynValue b)
 		{
 			string sa = ConcatString(a);
 			if (sa == null)
@@ -145,6 +145,8 @@ namespace MoonSharp.Interpreter
 			string sb = ConcatString(b);
 			if (sb == null)
 				throw new ScriptRuntimeException("attempt to concatenate a {0} value", b.Type.ToLuaTypeString());
+
+			executionContext.GetScript().ExecutionLimits.CheckStringLength((long)sa.Length + sb.Length);
 
 			return DynValue.NewString(sa + sb);
 		}

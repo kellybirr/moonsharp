@@ -203,7 +203,7 @@ namespace MoonSharp.Interpreter.Execution.VM
 							if (i.NumVal == 0)
 								m_ValueStack.Push(DynValue.NewTable(this.m_Script));
 							else
-								m_ValueStack.Push(DynValue.NewPrimeTable());
+								m_ValueStack.Push(DynValue.NewTable(Table.NewPrimeTable(this.m_Script)));
 							break;
 						case OpCode.IterPrep:
 							ExecIterPrep(i);
@@ -309,6 +309,9 @@ namespace MoonSharp.Interpreter.Execution.VM
 							m_ValueStack.RemoveLast(argscnt + 1);
 						}
 
+						// The message is a new string, and this path never reaches the CLR-call one.
+						CheckErrorMessage(ex.DecoratedMessage.Length, true, GetCurrentSourceRef(instructionPtr));
+
 						var cbargs = new DynValue[] { DynValue.NewString(ex.DecoratedMessage) };
 
 						DynValue handled = csi.ErrorHandler.Invoke(new ScriptExecutionContext(this, csi.ErrorHandler, GetCurrentSourceRef(instructionPtr)), cbargs);
@@ -356,16 +359,48 @@ namespace MoonSharp.Interpreter.Execution.VM
 					throw new ScriptRuntimeException("error handler not set to a function");
 				}
 
+				// Several values are joined into one message.
+				if (ret.Type == DataType.Tuple)
+				{
+					long length = 0;
+					foreach (DynValue v in ret.Tuple)
+						length += (v.Type == DataType.String && v.String != null) ? v.String.Length + 1 : 1;
+
+					CheckErrorMessage(length, false, sourceRef);
+				}
+
 				string newmsg = ret.ToPrintString();
 				if (newmsg != null)
 					return newmsg;
 			}
 			catch (ScriptRuntimeException innerEx)
 			{
+				// Nested handlers can double the message each time.
+				CheckErrorMessage((long)innerEx.Message.Length + 1 + decoratedMessage.Length, false, sourceRef);
 				return innerEx.Message + "\n" + decoratedMessage;
 			}
 
 			return decoratedMessage;
+		}
+
+		/// <summary>
+		/// Checks an error message against the string limits, and optionally charges it. This runs while an
+		/// error is handled, outside the loop's own try block, so a breach is given its location here.
+		/// </summary>
+		private void CheckErrorMessage(long length, bool charge, SourceRef sourceRef)
+		{
+			try
+			{
+				m_Script.ExecutionLimits.CheckStringLength(length);
+
+				if (charge)
+					m_Script.ExecutionLimits.ChargeCharacters(length);
+			}
+			catch (ScriptTerminationException ex)
+			{
+				ex.DecorateMessage(m_Script, sourceRef);
+				throw;
+			}
 		}
 
 
@@ -432,6 +467,8 @@ namespace MoonSharp.Interpreter.Execution.VM
 
 		private void ExecClosure(Instruction i)
 		{
+			m_Script.ExecutionLimits.ChargeFunction(i.SymbolList.Length);
+
 			Closure c = new Closure(this.m_Script, i.NumVal, i.SymbolList,
 				i.SymbolList.Select(s => this.GetUpvalueSymbol(s)).ToList());
 
@@ -516,7 +553,13 @@ namespace MoonSharp.Interpreter.Execution.VM
 				if (meta != null && !meta.IsNil())
 				{
 					if (meta.Type != DataType.Tuple)
+					{
 						v = this.GetScript().Call(meta, f, s, var);
+
+						// This skips the CLR-call path. A script function has charged its own strings.
+						if (meta.Type == DataType.ClrFunction)
+							m_Script.ExecutionLimits.ChargeStrings(v);
+					}
 					else
 						v = meta;
 
@@ -666,6 +709,7 @@ namespace MoonSharp.Interpreter.Execution.VM
 				else if ((i == I.SymbolList.Length - 1) && (I.SymbolList[i].i_Name == WellKnownSymbols.VARARGS))
 				{
 					int len = argsList.Count - i;
+					m_Script.ExecutionLimits.ChargeValueList(len);
 					DynValue[] varargs = new DynValue[len];
 
 					for (int ii = 0; ii < len; ii++, i++)
@@ -745,6 +789,7 @@ namespace MoonSharp.Interpreter.Execution.VM
 				{
 					var ret = fn.Callback.Invoke(new ScriptExecutionContext(this, fn.Callback, sref), args,
 						isMethodCall: thisCall);
+					m_Script.ExecutionLimits.ChargeStrings(ret);
 					m_ValueStack.RemoveLast(argsCount + 1);
 					m_ValueStack.Push(ret);
 				}
@@ -1194,6 +1239,11 @@ namespace MoonSharp.Interpreter.Execution.VM
 
 			if (rs != null && ls != null)
 			{
+				ExecutionLimits limits = m_Script.ExecutionLimits;
+				long length = (long)ls.Length + rs.Length;
+
+				limits.CheckStringLength(length);
+				limits.ChargeCharacters(length);
 				m_ValueStack.Push(DynValue.NewString(ls + rs));
 				return instructionPtr;
 			}

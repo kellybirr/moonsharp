@@ -74,7 +74,10 @@ namespace MoonSharp.Interpreter.CoreLib
 					{
 						DynValue ret = executionContext.GetScript().Call(ld);
 						if (ret.Type == DataType.String && ret.String.Length > 0)
+						{
+							S.ExecutionLimits.CheckStringLength((long)script.Length + ret.String.Length);
 							script += ret.String;
+						}
 						else if (ret.IsNil())
 							break;
 						else
@@ -92,6 +95,9 @@ namespace MoonSharp.Interpreter.CoreLib
 
 				DynValue source = args.AsType(1, "load", DataType.String, true);
 				DynValue env = args.AsType(3, "load", DataType.Table, true);
+
+				// The script keeps the source and its bytecode for good.
+				S.ExecutionLimits.ChargeSource(script);
 
 				DynValue fn = S.LoadString(script,
 					!env.IsNil() ? env.Table : defaultEnv,

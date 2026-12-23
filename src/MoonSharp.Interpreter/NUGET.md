@@ -19,13 +19,16 @@ Ships a single `netstandard2.0` assembly with **no dependencies**, so it runs on
 ## Execution limits — stopping runaway scripts
 
 Stock MoonSharp gives a host no way to bound a script's execution: `while true do
-end` hangs the calling thread. This fork adds opt-in, per-`Script` limits checked
-inside the VM instruction loop.
+end` hangs the calling thread, and a short loop can use up the process's memory.
+This fork adds opt-in, per-`Script` limits on both.
 
 ```csharp
 var script = new Script();
 script.ExecutionLimits.InstructionBudget = 10_000_000;
 script.ExecutionLimits.CancellationToken = cts.Token;
+script.ExecutionLimits.MaxStringLength = 1_000_000;
+script.ExecutionLimits.StringBudget = 50_000_000;
+script.ExecutionLimits.TableEntryBudget = 1_000_000;
 
 try
 {
@@ -33,7 +36,7 @@ try
 }
 catch (ScriptTerminationException ex)
 {
-    // budget exhausted or cancelled; ex.DecoratedMessage carries the source location
+    // limit reached or cancelled; ex.DecoratedMessage carries the source location
 }
 ```
 
@@ -42,6 +45,51 @@ catch (ScriptTerminationException ex)
   running count.
 * `CancellationToken` — checked every 1024 instructions, so a host can cancel on a
   wall-clock timeout.
+* `MaxStringLength` — the longest string the script may build, in characters. It is
+  checked while the string is built, before the memory is taken.
+* `StringBudget` — total characters of every string the script builds. A character
+  takes 2 bytes.
+* `TableEntryBudget` — total new table entries. Every new table and every new
+  function counts as one too; overwriting an entry is free.
+
+All five are `null` or unset (unlimited) by default, and `Reset()` clears every
+counter.
+
+### Choosing the memory caps
+
+Set all three: each one alone leaves a way around it. The budgets are cumulative.
+They count what the script built, not what it still holds.
+
+**An entry takes about 200 bytes** (measured on 64-bit .NET 10):
+
+| 2,000,000 entries                 | Memory | Bytes per entry |
+|-----------------------------------|--------|-----------------|
+| number keys, number values        | 385 MB | 193 |
+| new string keys, number values    | 465 MB | 232 |
+
+A script that sets out to waste memory reaches about 340 bytes per entry, with many
+tiny tables of mixed key types that hold `decimal` values.
+
+Other memory a script can hold counts as entries, at about its size:
+
+* a list of more than 32 values in varargs, `table.unpack`, `string.byte` or
+  `coroutine.yield`: one entry per 4 values
+* the variables a function captures: one entry per 4
+* a coroutine: 10,000 entries (its stacks take 2 MB)
+* source compiled with `load`, `dynamic.eval` or `dynamic.prepare`: one entry per
+  character, plus 10
+
+Three things to know:
+
+* Strings a CLR function returns are charged each time, even when the string already
+  existed: `next` (so `pairs` too), `select`, `table.unpack` and `table.remove` charge
+  the strings they hand back.
+* Tables the host creates or fills for the script count while the budget is set. Call
+  `Reset()` after preparing the script's input if it shouldn't.
+* `MaxStringLength` applies to strings the script builds. It can still read a longer one
+  the host supplies.
+
+### Behaviour
 
 **Script code cannot intercept termination.** `ScriptTerminationException`
 deliberately does not derive from `ScriptRuntimeException`, so `pcall`/`xpcall`
@@ -49,15 +97,19 @@ won't catch it, `coroutine.resume` rethrows it, and `debug.debug()` re-raises
 rather than swallowing it — a sandboxed script can't wrap itself in `pcall` to
 survive its own budget.
 
-Two limitations worth knowing:
+Limitations worth knowing:
 
-* **Configure limits before calling in.** The loop snapshots whether checking is
+* **Configure limits before calling in.** The loop snapshots whether instruction checking is
   enabled when execution begins, so installing a budget on an already-running,
   initially-unlimited execution takes effect on the *next* call. Cancelling an
   already-installed token mid-run does work.
-* **Enforcement is per VM instruction, so it preempts Lua code only.** A blocking
+* **The instruction budget and cancellation preempt Lua code only.** A blocking
   CLR callback the script invokes is not interrupted by the instruction counter.
   If you expose such callbacks, have them observe the same `CancellationToken`.
+* **The memory caps don't cover live call frames.** Recursion depth is bounded by the
+  VM's fixed stacks, but 20,000 live calls with 100 locals each still take about 120 MB.
+* **Native stack overflow is not covered.** Some scripts can recurse inside the
+  interpreter itself, which ends the process.
 
 With no limits set, behaviour and performance are unchanged.
 

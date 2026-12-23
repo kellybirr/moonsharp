@@ -17,6 +17,12 @@ namespace MoonSharp.Interpreter.CoreLib
 			if (args[0].Type != DataType.Function && args[0].Type != DataType.ClrFunction)
 				args.AsType(0, "create", DataType.Function); // this throws
 
+			// A coroutine over a CLR function has no stacks of its own, but still counts as a function.
+			if (args[0].Type == DataType.Function)
+				executionContext.GetScript().ExecutionLimits.ChargeCoroutine();
+			else
+				executionContext.GetScript().ExecutionLimits.ChargeFunction(0);
+
 			return executionContext.GetScript().CreateCoroutine(args[0]);
 		}
 
@@ -84,6 +90,9 @@ namespace MoonSharp.Interpreter.CoreLib
 		[MoonSharpModuleMethod]
 		public static DynValue yield(ScriptExecutionContext executionContext, CallbackArguments args)
 		{
+			// The caller gets its own copy of the list every time.
+			executionContext.GetScript().ExecutionLimits.ChargeValueList(args.Count);
+
 			return DynValue.NewYieldReq(args.GetArray());
 		}
 

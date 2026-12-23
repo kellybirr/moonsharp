@@ -219,7 +219,7 @@ namespace MoonSharp.Interpreter
 		[MoonSharpUserDataMetamethod("__concat")]
 		public static DynValue LuaConcat(ScriptExecutionContext executionContext, CallbackArguments args)
 		{
-			return NumericInterop.Concat(args[0], args[1]);
+			return NumericInterop.Concat(executionContext, args[0], args[1]);
 		}
 
 		/// <summary>

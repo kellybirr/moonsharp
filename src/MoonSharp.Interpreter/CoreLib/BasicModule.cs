@@ -306,6 +306,7 @@ namespace MoonSharp.Interpreter.CoreLib
 		[MoonSharpModuleMethod]
 		public static DynValue print(ScriptExecutionContext executionContext, CallbackArguments args)
 		{
+			ExecutionLimits limits = executionContext.GetScript().ExecutionLimits;
 			StringBuilder sb = new StringBuilder();
 
 			for (int i = 0; i < args.Count; i++)
@@ -316,7 +317,9 @@ namespace MoonSharp.Interpreter.CoreLib
 				if (i != 0)
 					sb.Append('\t');
 
-				sb.Append(args.AsStringUsingMeta(executionContext, i, "print"));
+				string s = args.AsStringUsingMeta(executionContext, i, "print");
+				limits.CheckStringLength((long)sb.Length + s.Length);
+				sb.Append(s);
 			}
 
 			executionContext.GetScript().Options.DebugPrint(sb.ToString());
