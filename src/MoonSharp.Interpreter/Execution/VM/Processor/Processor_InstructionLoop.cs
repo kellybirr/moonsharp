@@ -357,6 +357,9 @@ namespace MoonSharp.Interpreter.Execution.VM
 		{
 			try
 			{
+				// The handler may keep the message and return another.
+				m_Script.ExecutionLimits.ChargeNewString(decoratedMessage.Length);
+
 				DynValue[] args = new DynValue[] { DynValue.NewString(decoratedMessage) };
 				DynValue ret = DynValue.Nil;
 
@@ -377,11 +380,11 @@ namespace MoonSharp.Interpreter.Execution.VM
 				// Several values are joined into one message.
 				if (ret.Type == DataType.Tuple)
 				{
-					long length = 0;
-					foreach (DynValue v in ret.Tuple)
-						length += (v.Type == DataType.String && v.String != null) ? v.String.Length + 1 : 1;
+					string[] parts = ret.Tuple.Select(v => v.ToPrintString()).ToArray();
+					long length = Math.Max(parts.Length - 1, 0) + parts.Sum(s => s != null ? (long)s.Length : 0);
 
-					CheckErrorMessage(length, false, sourceRef);
+					m_Script.ExecutionLimits.CheckStringLength(length);
+					return string.Join("\t", parts);
 				}
 
 				string newmsg = ret.ToPrintString();

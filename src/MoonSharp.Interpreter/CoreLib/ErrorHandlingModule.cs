@@ -67,7 +67,9 @@ namespace MoonSharp.Interpreter.CoreLib
 			}
 			else if (args[0].Type != DataType.Function)
 			{
-				return DynValue.NewTupleNested(DynValue.False, DynValue.NewString("attempt to " + funcName + " a non-function"));
+				string message = "attempt to " + funcName + " a non-function";
+				executionContext.GetScript().ExecutionLimits.ChargeNewString(message.Length);
+				return DynValue.NewTupleNested(DynValue.False, DynValue.NewString(message));
 			}
 			else
 			{

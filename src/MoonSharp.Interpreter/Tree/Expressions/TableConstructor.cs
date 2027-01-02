@@ -115,25 +115,17 @@ namespace MoonSharp.Interpreter.Tree.Expressions
 				throw new DynamicExpressionException("Dynamic Expressions cannot define new non-prime tables.");
 			}
 
-			// Strings built for the table are charged here: the caller only sees the table.
-			ExecutionLimits limits = context.GetScript().ExecutionLimits;
 			Table t = Table.NewPrimeTable(context.GetScript());
 
 			int idx = 0;
 			foreach (Expression e in m_PositionalValues)
 			{
-				DynValue value = e.Eval(context);
-				limits.ChargeStrings(value);
-				t.Set(++idx, value);
+				t.Set(++idx, e.Eval(context));
 			}
 
 			foreach (KeyValuePair<Expression, Expression> kvp in this.m_CtorArgs)
 			{
-				DynValue key = kvp.Key.Eval(context);
-				DynValue value = kvp.Value.Eval(context);
-				limits.ChargeStrings(key);
-				limits.ChargeStrings(value);
-				t.Set(key, value);
+				t.Set(kvp.Key.Eval(context), kvp.Value.Eval(context));
 			}
 
 			return DynValue.NewTable(t);

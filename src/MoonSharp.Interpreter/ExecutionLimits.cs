@@ -45,7 +45,8 @@ namespace MoonSharp.Interpreter
 
 		/// <summary>
 		/// The longest string a script may build, in characters; null = unlimited. Checked before the
-		/// memory is taken. A longer string that the host supplies can still be read and passed around.
+		/// memory is taken. A longer string that the host supplies can still be read and passed around,
+		/// also one that a CLR function of the host's returns.
 		/// </summary>
 		public int? MaxStringLength { get; set; }
 
@@ -60,8 +61,9 @@ namespace MoonSharp.Interpreter
 		/// Total new table entries across all tables; null = unlimited. Every new table and every new
 		/// function counts as one entry too. Overwriting an entry is free. Other memory a script can hold
 		/// is charged at about its size in entries: long value lists (varargs, table.unpack, string.byte),
-		/// captured variables, coroutines, and source compiled with load or the dynamic module. Tables the
-		/// host creates or fills for this Script while the budget is set are counted as well.
+		/// captured variables, coroutines, and source that the script compiles: with load, loadfile, dofile,
+		/// require or the dynamic module. Tables the host creates or fills for this Script while the budget
+		/// is set are counted as well.
 		/// </summary>
 		public long? TableEntryBudget { get; set; }
 
@@ -79,7 +81,7 @@ namespace MoonSharp.Interpreter
 		private const int VALUES_PER_ENTRY = 4;       // a DynValue and its slot: about 50 bytes
 		private const int FREE_LIST_LENGTH = 32;      // ordinary argument lists are not counted
 		private const int COROUTINE_ENTRIES = 10000;  // two preallocated stacks: 2 MB
-		private const int SOURCE_ENTRIES = 10;        // per compiled source, plus one per character
+		private const int SOURCE_ENTRIES = 10;        // per compiled source, plus one per character or byte
 		private const int MATCH_ITERATOR_ENTRIES = 2; // what string.gmatch returns: about 280 bytes
 
 		internal long ExecutedInstructions;
@@ -94,6 +96,12 @@ namespace MoonSharp.Interpreter
 		internal bool Enabled
 		{
 			get { return InstructionBudget.HasValue || CancellationToken.CanBeCanceled; }
+		}
+
+		/// <summary>Whether any of the three memory caps is set.</summary>
+		internal bool LimitsMemory
+		{
+			get { return MaxStringLength.HasValue || StringBudget.HasValue || TableEntryBudget.HasValue; }
 		}
 
 		/// <summary>Clears the instruction, string and table entry counters.</summary>
@@ -179,13 +187,19 @@ namespace MoonSharp.Interpreter
 		/// </summary>
 		internal void CheckStringLength(long length)
 		{
-			int? max = MaxStringLength;
-			if (max.HasValue && length > max.Value)
-				throw new ScriptTerminationException("string length limit exceeded ({0} characters)", max.Value);
+			CheckMaxStringLength(length);
 
 			long? budget = StringBudget;
 			if (budget.HasValue && length > budget.Value - m_BuiltCharacters)
 				throw StringBudgetExceeded(budget.Value);
+		}
+
+		/// <summary>As <see cref="CheckStringLength"/>, for a string that is already charged.</summary>
+		internal void CheckMaxStringLength(long length)
+		{
+			int? max = MaxStringLength;
+			if (max.HasValue && length > max.Value)
+				throw new ScriptTerminationException("string length limit exceeded ({0} characters)", max.Value);
 		}
 
 		/// <summary>Checks and charges a string that reaches the script, or the host, some other way.</summary>
@@ -203,7 +217,10 @@ namespace MoonSharp.Interpreter
 				throw StringBudgetExceeded(budget.Value);
 		}
 
-		/// <summary>Charges a string, or every string in a tuple, to the string budget.</summary>
+		/// <summary>
+		/// Charges a string, or every string in a tuple, to the string budget. It doesn't check the maximum
+		/// length, which the host's own strings may exceed: whatever builds a string checks that first.
+		/// </summary>
 		internal void ChargeStrings(DynValue value)
 		{
 			if (!StringBudget.HasValue || value == null)
@@ -254,10 +271,10 @@ namespace MoonSharp.Interpreter
 			ChargeEntries(MATCH_ITERATOR_ENTRIES);
 		}
 
-		/// <summary>Charges source text that a script compiles.</summary>
-		internal void ChargeSource(string source)
+		/// <summary>Charges source that a script compiles, by its length in characters or bytes.</summary>
+		internal void ChargeSource(long length)
 		{
-			ChargeEntries(SOURCE_ENTRIES + (long)source.Length);
+			ChargeEntries(SOURCE_ENTRIES + length);
 		}
 
 		private static ScriptTerminationException StringBudgetExceeded(long budget)

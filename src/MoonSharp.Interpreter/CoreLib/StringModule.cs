@@ -190,6 +190,7 @@ namespace MoonSharp.Interpreter.CoreLib
         public static DynValue lower(ScriptExecutionContext executionContext, CallbackArguments args)
         {
             DynValue arg_s = args.AsType(0, "lower", DataType.String, false);
+			executionContext.GetScript().ExecutionLimits.CheckStringLength(arg_s.String.Length);
             return DynValue.NewString(arg_s.String.ToLower());
         }
 
@@ -197,6 +198,7 @@ namespace MoonSharp.Interpreter.CoreLib
         public static DynValue upper(ScriptExecutionContext executionContext, CallbackArguments args)
         {
             DynValue arg_s = args.AsType(0, "upper", DataType.String, false);
+			executionContext.GetScript().ExecutionLimits.CheckStringLength(arg_s.String.Length);
             return DynValue.NewString(arg_s.String.ToUpper());
         }
 
@@ -251,6 +253,7 @@ namespace MoonSharp.Interpreter.CoreLib
                 return DynValue.NewString("");
             }
 
+			executionContext.GetScript().ExecutionLimits.CheckStringLength(arg_s.String.Length);
             char[] elements = arg_s.String.ToCharArray();
             Array.Reverse(elements);
 
@@ -265,6 +268,7 @@ namespace MoonSharp.Interpreter.CoreLib
             DynValue arg_j = args.AsType(2, "sub", DataType.Number, true);
 
 			StringRange range = StringRange.FromLuaRange(arg_i, arg_j, -1);
+			executionContext.GetScript().ExecutionLimits.CheckStringLength(range.LengthIn(arg_s.String));
             string s = range.ApplyToString(arg_s.String);
 
             return DynValue.NewString(s);

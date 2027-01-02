@@ -799,6 +799,9 @@ namespace MoonSharp.Interpreter.CoreLib.StringLib
 						int n;
 						LuaPushValue(L, 3);
 						n = push_captures(ms, s, e);
+						/* the callback may keep them */
+						for (int i = 0; i < n; i++)
+							L.ExecutionContext.GetScript().ExecutionLimits.ChargeStrings(L.Top(i));
 						LuaCall(L, n, 1);
 						break;
 					}

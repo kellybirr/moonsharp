@@ -82,10 +82,11 @@ Other memory a script can hold counts as entries, at about its size:
 * a coroutine: 10,000 entries (its stacks take 2 MB)
 * an iterator from `string.gmatch`: 2 entries, plus the characters of its string and
   pattern in the string budget
-* source compiled with `load`, `dynamic.eval` or `dynamic.prepare`: one entry per
-  character, plus 10
+* source the script compiles, with `load`, `loadfile`, `dofile`, `require`, `dynamic.eval`
+  or `dynamic.prepare`: one entry per character, plus 10. Files count by the byte if your
+  script loader returns bytes or a stream
 
-Three things to know:
+Four things to know:
 
 * Library functions that only hand back existing strings are free: `next` (so `pairs`
   too), `ipairs`, `select`, `table.unpack`, `table.remove`, `rawget`, `assert`, `pcall`
@@ -94,7 +95,11 @@ Three things to know:
 * Tables the host creates or fills for the script count while the budget is set. Call
   `Reset()` after preparing the script's input if it shouldn't.
 * `MaxStringLength` applies to strings the script builds. It can still read a longer one
-  the host supplies.
+  the host supplies, or that one of your own functions returns.
+* While any of the three caps is set, `load` refuses the output of `string.dump` and
+  returns nil and a message. The interpreter trusts bytecode, and a few crafted characters of
+  it can ask for any amount of memory. Your own code can still load it, and so can `loadfile`,
+  `dofile` and `require`, so don't let a script choose what your script loader returns.
 
 ### Nesting
 

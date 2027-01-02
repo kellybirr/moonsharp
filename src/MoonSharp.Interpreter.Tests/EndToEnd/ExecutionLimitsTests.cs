@@ -136,6 +136,7 @@ namespace MoonSharp.Interpreter.Tests.EndToEnd
 			Script script = new Script(CoreModules.Preset_Default);
 			script.ExecutionLimits.MaxStringLength = 1000;
 			AssertTerminates(script, "load(function() return string.rep(' ', 900) end)", "string length limit exceeded");
+			AssertTerminates(script, "load('x x', string.rep('x', 999))", "string length limit exceeded"); // its error message
 			AssertTerminates(script, "string.dump(function() " + string.Concat(Enumerable.Repeat("a = 1 ", 200)) + "end)",
 				"string length limit exceeded");
 		}
@@ -164,6 +165,100 @@ namespace MoonSharp.Interpreter.Tests.EndToEnd
 			script.Globals["long"] = new string('x', 5000);
 			DynValue res = script.DoString("local n for k, v in pairs({ long }) do n = #v end return n + #(select(1, long))");
 			Assert.AreEqual(10000.0, res.Number);
+		}
+
+		// Each builds a new string from a long one of the host's.
+		[TestCase("return string.reverse(long)")]
+		[TestCase("return string.upper(long)")]
+		[TestCase("return string.lower(long)")]
+		[TestCase("return string.sub(long, 2)")]
+		[TestCase("return string.match(long, '.+')")]
+		[TestCase("return string.find(long, '(.+)')")]
+		[TestCase("for w in string.gmatch(long, '.+') do end")]
+		[TestCase("string.gsub(long, '.+', function() return '' end)")]
+		[TestCase("pcall(string.upper, long)")]
+		[TestCase("return json.parse('{ \"k\": \"' .. 'v\" }', false), json.parse(doc, false)")]
+		[TestCase("return json.parse(keydoc, false)")]
+		public void MaxStringLength_CoversStringsBuiltFromHostStrings(string code)
+		{
+			Script script = new Script(CoreModules.Preset_SoftSandbox);
+			script.ExecutionLimits.MaxStringLength = 1000;
+			script.Globals["long"] = new string('x', 5000);
+			script.Globals["doc"] = "{ \"k\": \"" + new string('x', 5000) + "\" }";
+			script.Globals["keydoc"] = "{ \"" + new string('x', 5000) + "\": 1 }";
+			AssertTerminates(script, code, "string length limit exceeded (1000 characters)");
+		}
+
+		[Test]
+		public void MaxStringLength_AllowsShortStringsFromLongHostStrings()
+		{
+			Script script = new Script(CoreModules.Preset_SoftSandbox);
+			script.ExecutionLimits.MaxStringLength = 1000;
+			script.Globals["long"] = new string('x', 5000);
+			script.Globals["host"] = (System.Func<string>)(() => new string('x', 5000));
+			script.Globals["doc"] = "[" + string.Join(",", Enumerable.Repeat("\"xxxxxxxxxx\"", 500)) + "]";
+			DynValue res = script.DoString(@"
+				assert(#string.sub(long, 2, 1001) == 1000)
+				assert(#string.match(long, string.rep('x', 1000)) == 1000)
+				assert(string.find(long, 'xx') == 1)
+				assert(#json.parse(doc, false) == 500)
+				return #host()");
+			Assert.AreEqual(5000.0, res.Number);
+		}
+
+		[Test]
+		public void MaxStringLength_MeasuresAJoinedErrorMessageExactly()
+		{
+			Script script = new Script(CoreModules.Preset_SoftSandbox);
+			script.ExecutionLimits.MaxStringLength = 1000;
+			const string code = "local a = string.rep('x', {0}) local _, m = xpcall(function() error('e') end, function() return a, {1} end) return #m";
+			Assert.AreEqual(1000.0, script.DoString(string.Format(code, 999, "''")).Number);
+			Assert.AreEqual(1000.0, script.DoString(string.Format(code, 993, "123456")).Number);
+			AssertTerminates(script, string.Format(code, 994, "123456"), "string length limit exceeded");
+		}
+
+		[TestCase("pcall(42)")]
+		[TestCase("xpcall(42, error)")]
+		public void StringLimits_CoverCallingANonFunction(string code)
+		{
+			Script script = new Script(CoreModules.Preset_SoftSandbox);
+			script.ExecutionLimits.StringBudget = 0;
+			AssertTerminates(script, code, "string budget exceeded");
+
+			script.ExecutionLimits.StringBudget = null;
+			script.ExecutionLimits.MaxStringLength = 5;
+			AssertTerminates(script, code, "string length limit exceeded");
+		}
+
+		// A chunk is bytecode the VM trusts: its header and its instructions both name sizes to allocate.
+		[TestCase("load(chunk)")]
+		[TestCase("loadsafe(chunk)")]
+		[TestCase("load((function() local c = chunk return function() local r = c c = nil return r end end)())")]
+		public void MemoryCaps_RefuseBinaryChunksFromScripts(string code)
+		{
+			string chunk = new Script().DoString("return string.dump(function() return 42 end)").String;
+
+			System.Action<ExecutionLimits>[] caps =
+			{
+				l => l.MaxStringLength = 100000, l => l.StringBudget = 100000, l => l.TableEntryBudget = 100000
+			};
+
+			foreach (System.Action<ExecutionLimits> cap in caps)
+			{
+				Script script = new Script();
+				script.Globals["chunk"] = chunk;
+				cap(script.ExecutionLimits);
+				DynValue res = script.DoString("return " + code);
+				Assert.IsTrue(res.Tuple[0].IsNil());
+				StringAssert.Contains("binary chunk", res.Tuple[1].String);
+
+				// The host may still load one.
+				Assert.AreEqual(42.0, script.DoString(chunk).Number);
+			}
+
+			Script unlimited = new Script();
+			unlimited.Globals["chunk"] = chunk;
+			Assert.AreEqual(42.0, unlimited.DoString("return " + code + "()").Number);
 		}
 
 		[Test]
@@ -198,6 +293,11 @@ namespace MoonSharp.Interpreter.Tests.EndToEnd
 		[TestCase("for i = 1, 100 do local _, r = pcall(string.upper, s) t[i] = r end")]
 		[TestCase("for i = 1, 100 do local _, r = pcall(function() error(s) end) t[i] = r end")]
 		[TestCase("for i = 1, 100 do local _, r = xpcall(function() error(s) end, string.upper) t[i] = r end")]
+		[TestCase("for i = 1, 100 do xpcall(function() error(s) end, function(m) t[i] = m return '' end) end")]
+		[TestCase("for i = 1, 100 do string.gsub(s, '.+', function(c) t[i] = c return '' end) end")]
+		[TestCase("for i = 1, 100 do string.gsub(s, '((.+))', function(c, d) t[i] = d return '' end) end")]
+		[TestCase("local e = dynamic.prepare('#(s .. s)') for i = 1, 100 do t[i] = dynamic.eval(e) end")]
+		[TestCase("local e = dynamic.prepare('${ s .. 1 } == nil') for i = 1, 100 do t[i] = dynamic.eval(e) end")]
 		[TestCase("getmetatable('').__iterator = string.gsub getmetatable('').__call = function(f) t[#t + 1] = f end"
 			+ " for i = 1, 100 do for a in s, 'x', 'y' do end end")]
 		public void StringBudget_CoversTheStandardLibrary(string code)
@@ -224,6 +324,33 @@ namespace MoonSharp.Interpreter.Tests.EndToEnd
 			// 1000 from rep, 1000 from the join, 1000 from gsub
 			script.DoString("local s = string.rep('x', 1000) s = '' .. s s = string.gsub(s, 'x', 'y')");
 			AssertTerminates(script, "return 'a' .. 'b'", "string budget exceeded (3000 characters)");
+		}
+
+		[TestCase("dynamic.eval('s .. s')", 2000)]
+		[TestCase("dynamic.eval('${ s .. s }')", 2000)]
+		[TestCase("dynamic.eval('${ [s .. s] = 1 }')", 2000)]
+		[TestCase("dynamic.eval('s')", 0)]
+		[TestCase("dynamic.eval('${ s, s }')", 0)]
+		[TestCase("string.match(s, '.+')", 1000)]
+		[TestCase("string.find(s, '(.+)')", 1000)]
+		[TestCase("string.gsub(s, '.+', function() return '' end)", 1000)]
+		[TestCase("string.gsub(s, '()x', function() return '' end)", 0)]
+		[TestCase("json.parse(doc, false)", 1009)]
+		public void StringBudget_ChargesExactly(string code, int characters)
+		{
+			Script script = new Script(CoreModules.Preset_SoftSandbox);
+			script.Globals["s"] = new string('x', 1000);
+			script.Globals["doc"] = "{ \"k\":\"" + new string('x', 1000) + "\"}";
+
+			script.ExecutionLimits.StringBudget = characters;
+			script.DoString(code);
+
+			if (characters > 0)
+			{
+				script.ExecutionLimits.Reset();
+				script.ExecutionLimits.StringBudget = characters - 1;
+				AssertTerminates(script, code, "string budget exceeded");
+			}
 		}
 
 		[TestCase("local t = {} for i = 1, 1000 do t[i] = i end")]
@@ -284,6 +411,44 @@ namespace MoonSharp.Interpreter.Tests.EndToEnd
 			Script script = new Script(CoreModules.Preset_Default);
 			script.ExecutionLimits.TableEntryBudget = 500;
 			AssertTerminates(script, "for i = 1, 100 do load('return 1') end", "table entry budget exceeded (500 entries)");
+		}
+
+		private class FixedLoader : Loaders.ScriptLoaderBase
+		{
+			private readonly System.Func<object> m_Load;
+
+			public FixedLoader(System.Func<object> load)
+			{
+				m_Load = load;
+				ModulePaths = new string[] { "?" };
+			}
+
+			public override object LoadFile(string file, Table globalContext) { return m_Load(); }
+			public override bool ScriptFileExists(string name) { return true; }
+		}
+
+		[TestCase("loadfile('a')")]
+		[TestCase("loadfilesafe('a')")]
+		[TestCase("dofile('a')")]
+		[TestCase("require('m' .. i)")]
+		public void TableEntryBudget_CountsCodeLoadedFromFiles(string code)
+		{
+			const string source = "return 1";
+			byte[] bytes = System.Text.Encoding.UTF8.GetBytes(source);
+			System.Func<object>[] loads = { () => source, () => bytes, () => new System.IO.MemoryStream(bytes) };
+
+			foreach (System.Func<object> load in loads)
+			{
+				Script script = new Script(CoreModules.Preset_Default);
+				script.Options.ScriptLoader = new FixedLoader(load);
+				script.ExecutionLimits.TableEntryBudget = 500;
+
+				// What the host loads itself is free.
+				for (int i = 0; i < 100; i++)
+					script.LoadFile("a");
+
+				AssertTerminates(script, "for i = 1, 100 do " + code + " end", "table entry budget exceeded (500 entries)");
+			}
 		}
 
 		[Test]

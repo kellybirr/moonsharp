@@ -181,6 +181,7 @@ namespace MoonSharp.Interpreter.Interop.LuaStateInterop
 
 		protected static void LuaPushLString(LuaState L, CharPtr s, uint len)
 		{
+			L.ExecutionContext.GetScript().ExecutionLimits.CheckStringLength(len);
 			string ss = s.ToString((int)len);
 			L.Push(DynValue.NewString(ss));
 		}

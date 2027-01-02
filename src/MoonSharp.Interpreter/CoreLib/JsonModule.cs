@@ -18,9 +18,10 @@ namespace MoonSharp.Interpreter.CoreLib
 				DynValue parseEmptyArrays = args.AsType(1, "parse", DataType.Boolean, false);
 
 				// The strings it copies out are inside the table, where the CLR-call path doesn't see them.
-				executionContext.GetScript().ExecutionLimits.ChargeCharacters(vs.String.Length);
+				ExecutionLimits limits = executionContext.GetScript().ExecutionLimits;
+				limits.ChargeCharacters(vs.String.Length);
 
-				return JsonTableConverter.ParseString(vs.String, executionContext.GetScript(), parseEmptyArrays.Boolean);
+				return JsonTableConverter.ParseString(vs.String, executionContext.GetScript(), parseEmptyArrays.Boolean, limits);
 			}
 			catch (SyntaxErrorException ex)
 			{

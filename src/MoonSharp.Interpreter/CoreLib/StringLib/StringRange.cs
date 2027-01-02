@@ -36,16 +36,31 @@ namespace MoonSharp.Interpreter.CoreLib.StringLib
 		// If, after these corrections, i is greater than j, the function returns the empty string. 		
 		public string ApplyToString(string value)
 		{
-			int i = Start < 0 ? Start + value.Length + 1 : Start;
-			int j = End < 0 ? End + value.Length + 1 : End;
-
-			if (i < 1) i = 1;
-			if (j > value.Length) j = value.Length;
+			int i, j;
+			Resolve(value, out i, out j);
 
 			if (i > j)
 				return string.Empty;
 
 			return value.Substring(i - 1, j - i + 1);
+		}
+
+		/// <summary>The length of what <see cref="ApplyToString"/> returns.</summary>
+		public int LengthIn(string value)
+		{
+			int i, j;
+			Resolve(value, out i, out j);
+
+			return i > j ? 0 : j - i + 1;
+		}
+
+		private void Resolve(string value, out int i, out int j)
+		{
+			i = Start < 0 ? Start + value.Length + 1 : Start;
+			j = End < 0 ? End + value.Length + 1 : End;
+
+			if (i < 1) i = 1;
+			if (j > value.Length) j = value.Length;
 		}
 
 		public int Length()

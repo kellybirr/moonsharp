@@ -173,12 +173,21 @@ namespace MoonSharp.Interpreter.Serialization.Json
 		/// <returns>A table containing the representation of the given json.</returns>
 		public static DynValue ParseString(string json, Script script = null, bool emptyArrays = false)
 		{
+			return ParseString(json, script, emptyArrays, null);
+		}
+
+		/// <summary>
+		/// As the public overload, for a script. The limits apply to each string in the json, which the
+		/// caller has charged as a whole. They are null for a host, whose strings may have any length.
+		/// </summary>
+		internal static DynValue ParseString(string json, Script script, bool emptyArrays, ExecutionLimits limits)
+		{
 			Lexer L = new Lexer(0, json, false);
 
 			if (L.Current.Type == TokenType.Brk_Open_Curly)
-				return ParseJsonObject(L, script, emptyArrays, 1);
+				return ParseJsonObject(L, script, emptyArrays, 1, limits);
 			else if (L.Current.Type == TokenType.Brk_Open_Square)
-				return ParseJsonArray(L, script, emptyArrays, 1);
+				return ParseJsonArray(L, script, emptyArrays, 1, limits);
 			else
 				throw new SyntaxErrorException(L.Current, "Unexpected token : '{0}'", L.Current.Text);
 		}
@@ -195,7 +204,15 @@ namespace MoonSharp.Interpreter.Serialization.Json
 				throw new SyntaxErrorException(L.Current, "json is nested more than {0} levels deep", MAX_LEVELS);
 		}
 
-		private static DynValue ParseJsonArray(Lexer L, Script script, bool emptyArray, int level)
+		private static string GetStringText(Lexer L, ExecutionLimits limits)
+		{
+			if (limits != null)
+				limits.CheckMaxStringLength(L.Current.Text.Length);
+
+			return L.Current.Text;
+		}
+
+		private static DynValue ParseJsonArray(Lexer L, Script script, bool emptyArray, int level, ExecutionLimits limits)
 		{
 			CheckLevel(L, level);
 
@@ -205,7 +222,7 @@ namespace MoonSharp.Interpreter.Serialization.Json
 
 			while (L.Current.Type != TokenType.Brk_Close_Square)
 			{
-				DynValue v = ParseJsonValue(L, script, emptyArray, level);
+				DynValue v = ParseJsonValue(L, script, emptyArray, level, limits);
 				t.Append(v);
 				L.Next();
 
@@ -216,7 +233,7 @@ namespace MoonSharp.Interpreter.Serialization.Json
 			return emptyArray && t.Length == 0 ? JsonEmptyArray.Create() : DynValue.NewTable(t);
 		}
 
-		private static DynValue ParseJsonObject(Lexer L, Script script, bool emptyArray, int level)
+		private static DynValue ParseJsonObject(Lexer L, Script script, bool emptyArray, int level, ExecutionLimits limits)
 		{
 			CheckLevel(L, level);
 
@@ -227,11 +244,11 @@ namespace MoonSharp.Interpreter.Serialization.Json
 			while (L.Current.Type != TokenType.Brk_Close_Curly)
 			{
 				AssertToken(L, TokenType.String);
-				string key = L.Current.Text;
+				string key = GetStringText(L, limits);
 				L.Next();
 				AssertToken(L, TokenType.Colon);
 				L.Next();
-				DynValue v = ParseJsonValue(L, script, emptyArray, level);
+				DynValue v = ParseJsonValue(L, script, emptyArray, level, limits);
 				t.Set(key, v);
 				L.Next();
 
@@ -242,19 +259,19 @@ namespace MoonSharp.Interpreter.Serialization.Json
 			return DynValue.NewTable(t);
 		}
 
-		private static DynValue ParseJsonValue(Lexer L, Script script, bool emptyArray, int level)
+		private static DynValue ParseJsonValue(Lexer L, Script script, bool emptyArray, int level, ExecutionLimits limits)
 		{
 			if (L.Current.Type == TokenType.Brk_Open_Curly)
 			{
-				return ParseJsonObject(L, script, emptyArray, level + 1);
+				return ParseJsonObject(L, script, emptyArray, level + 1, limits);
 			}
 			else if (L.Current.Type == TokenType.Brk_Open_Square)
 			{
-				return ParseJsonArray(L, script, emptyArray, level + 1);
+				return ParseJsonArray(L, script, emptyArray, level + 1, limits);
 			}
 			else if (L.Current.Type == TokenType.String)
 			{
-				return DynValue.NewString(L.Current.Text);
+				return DynValue.NewString(GetStringText(L, limits));
 			}
 			else if (L.Current.Type == TokenType.Number || L.Current.Type == TokenType.Op_MinusOrSub)
 			{
