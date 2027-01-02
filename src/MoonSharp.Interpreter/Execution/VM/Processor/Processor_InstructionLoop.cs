@@ -58,9 +58,9 @@ namespace MoonSharp.Interpreter.Execution.VM
 						// InvalidOperationException; a single read is consistent within this check.
 						long? budget = limits.InstructionBudget;
 						if (budget.HasValue && total > budget.Value)
-							throw new ScriptTerminationException("instruction budget exceeded ({0} instructions)", budget.Value);
+							throw ExecutionLimits.InstructionBudgetExceeded(budget.Value);
 						if ((total & 1023) == 0 && limits.CancellationToken.IsCancellationRequested)
-							throw new ScriptTerminationException("execution canceled by host deadline");
+							throw ExecutionLimits.Canceled();
 					}
 
 					switch (i.OpCode)
@@ -203,7 +203,7 @@ namespace MoonSharp.Interpreter.Execution.VM
 							if (i.NumVal == 0)
 								m_ValueStack.Push(DynValue.NewTable(this.m_Script));
 							else
-								m_ValueStack.Push(DynValue.NewPrimeTable());
+								m_ValueStack.Push(DynValue.NewTable(Table.NewPrimeTable(this.m_Script)));
 							break;
 						case OpCode.IterPrep:
 							ExecIterPrep(i);
@@ -309,11 +309,12 @@ namespace MoonSharp.Interpreter.Execution.VM
 							m_ValueStack.RemoveLast(argscnt + 1);
 						}
 
+						// The message is a new string that no function returned.
+						CheckErrorMessage(ex.DecoratedMessage.Length, true, GetCurrentSourceRef(instructionPtr));
+
 						var cbargs = new DynValue[] { DynValue.NewString(ex.DecoratedMessage) };
 
-						DynValue handled = csi.ErrorHandler.Invoke(new ScriptExecutionContext(this, csi.ErrorHandler, GetCurrentSourceRef(instructionPtr)), cbargs);
-
-						m_ValueStack.Push(handled);
+						m_ValueStack.Push(InvokeErrorHandler(csi.ErrorHandler, cbargs, GetCurrentSourceRef(instructionPtr)));
 
 						goto repeat_execution;
 					}
@@ -335,10 +336,30 @@ namespace MoonSharp.Interpreter.Execution.VM
 		}
 
 
+		/// <summary>
+		/// Calls the function that turns an error into pcall's results. As in CheckErrorMessage, a
+		/// termination is given its location here.
+		/// </summary>
+		private DynValue InvokeErrorHandler(CallbackFunction handler, DynValue[] args, SourceRef sourceRef)
+		{
+			try
+			{
+				return handler.Invoke(new ScriptExecutionContext(this, handler, sourceRef), args);
+			}
+			catch (ScriptTerminationException ex)
+			{
+				ex.DecorateMessage(m_Script, sourceRef);
+				throw;
+			}
+		}
+
 		internal string PerformMessageDecorationBeforeUnwind(DynValue messageHandler, string decoratedMessage, SourceRef sourceRef)
 		{
 			try
 			{
+				// The handler may keep the message and return another.
+				m_Script.ExecutionLimits.ChargeNewString(decoratedMessage.Length);
+
 				DynValue[] args = new DynValue[] { DynValue.NewString(decoratedMessage) };
 				DynValue ret = DynValue.Nil;
 
@@ -356,16 +377,54 @@ namespace MoonSharp.Interpreter.Execution.VM
 					throw new ScriptRuntimeException("error handler not set to a function");
 				}
 
+				// Several values are joined into one message.
+				if (ret.Type == DataType.Tuple)
+				{
+					string[] parts = ret.Tuple.Select(v => v.ToPrintString()).ToArray();
+					long length = Math.Max(parts.Length - 1, 0) + parts.Sum(s => s != null ? (long)s.Length : 0);
+
+					m_Script.ExecutionLimits.CheckStringLength(length);
+					return string.Join("\t", parts);
+				}
+
 				string newmsg = ret.ToPrintString();
 				if (newmsg != null)
 					return newmsg;
 			}
 			catch (ScriptRuntimeException innerEx)
 			{
+				// Nested handlers can double the message each time.
+				CheckErrorMessage((long)innerEx.Message.Length + 1 + decoratedMessage.Length, false, sourceRef);
 				return innerEx.Message + "\n" + decoratedMessage;
+			}
+			catch (ScriptTerminationException innerEx)
+			{
+				// Outside the loop's own try block, as in CheckErrorMessage.
+				innerEx.DecorateMessage(m_Script, sourceRef);
+				throw;
 			}
 
 			return decoratedMessage;
+		}
+
+		/// <summary>
+		/// Checks an error message against the string limits, and optionally charges it. This runs while an
+		/// error is handled, outside the loop's own try block, so a breach is given its location here.
+		/// </summary>
+		private void CheckErrorMessage(long length, bool charge, SourceRef sourceRef)
+		{
+			try
+			{
+				m_Script.ExecutionLimits.CheckStringLength(length);
+
+				if (charge)
+					m_Script.ExecutionLimits.ChargeCharacters(length);
+			}
+			catch (ScriptTerminationException ex)
+			{
+				ex.DecorateMessage(m_Script, sourceRef);
+				throw;
+			}
 		}
 
 
@@ -432,6 +491,8 @@ namespace MoonSharp.Interpreter.Execution.VM
 
 		private void ExecClosure(Instruction i)
 		{
+			m_Script.ExecutionLimits.ChargeFunction(i.SymbolList.Length);
+
 			Closure c = new Closure(this.m_Script, i.NumVal, i.SymbolList,
 				i.SymbolList.Select(s => this.GetUpvalueSymbol(s)).ToList());
 
@@ -516,7 +577,9 @@ namespace MoonSharp.Interpreter.Execution.VM
 				if (meta != null && !meta.IsNil())
 				{
 					if (meta.Type != DataType.Tuple)
+					{
 						v = this.GetScript().Call(meta, f, s, var);
+					}
 					else
 						v = meta;
 
@@ -666,6 +729,7 @@ namespace MoonSharp.Interpreter.Execution.VM
 				else if ((i == I.SymbolList.Length - 1) && (I.SymbolList[i].i_Name == WellKnownSymbols.VARARGS))
 				{
 					int len = argsList.Count - i;
+					m_Script.ExecutionLimits.ChargeValueList(len);
 					DynValue[] varargs = new DynValue[len];
 
 					for (int ii = 0; ii < len; ii++, i++)
@@ -685,9 +749,21 @@ namespace MoonSharp.Interpreter.Execution.VM
 
 
 
+		/// <summary>
+		/// How many times one call may be passed on, by __call or by a CLR function that asks for a tail
+		/// call, before a function runs and returns. Each step takes thread stack, so a script could use
+		/// the whole allowance again in every nested callback.
+		/// </summary>
+		internal const int MAX_CALL_STEPS = 20;
+
 		private int Internal_ExecCall(int argsCount, int instructionPtr, CallbackFunction handler = null,
-			CallbackFunction continuation = null, bool thisCall = false, string debugText = null, DynValue unwindHandler = null)
+			CallbackFunction continuation = null, bool thisCall = false, string debugText = null, DynValue unwindHandler = null,
+			int steps = 0)
 		{
+			// No instruction runs between the steps, so nothing else stops a function that is its own metamethod.
+			if (steps > MAX_CALL_STEPS)
+				throw ScriptRuntimeException.LoopInCall();
+
 			DynValue fn = m_ValueStack.Peek(argsCount);
 			CallStackItemFlags flags = (thisCall ? CallStackItemFlags.MethodCall : CallStackItemFlags.None);
 
@@ -706,7 +782,8 @@ namespace MoonSharp.Interpreter.Execution.VM
 						CallStackItem csi = m_ExecutionStack.Peek();
 
 						// if the current stack item has no "odd" things pending and neither has the new coming one..
-						if (csi.ClrFunction == null && csi.Continuation == null && csi.ErrorHandler == null
+						// (an entry point stays: it is where an error stops unwinding)
+						if ((csi.Flags & CallStackItemFlags.EntryPoint) == 0 && csi.ClrFunction == null && csi.Continuation == null && csi.ErrorHandler == null
 							&& csi.ErrorHandlerBeforeUnwind == null && continuation == null && unwindHandler == null && handler == null)
 						{
 							instructionPtr = PerformTCO(instructionPtr, argsCount);
@@ -734,28 +811,21 @@ namespace MoonSharp.Interpreter.Execution.VM
 					ClrFunction = fn.Callback,
 					ReturnAddress = instructionPtr,
 					CallingSourceRef = sref,
-					BasePointer = -1,
+					BasePointer = m_ValueStack.Count - argsCount - 1, // an error drops the function and its arguments
 					ErrorHandler = handler,
 					Continuation = continuation,
 					ErrorHandlerBeforeUnwind = unwindHandler,
 					Flags = flags,
 				});
 
-				try
-				{
-					var ret = fn.Callback.Invoke(new ScriptExecutionContext(this, fn.Callback, sref), args,
-						isMethodCall: thisCall);
-					m_ValueStack.RemoveLast(argsCount + 1);
-					m_ValueStack.Push(ret);
-				}
-				catch
-				{
-					throw;
-				}
+				var ret = fn.Callback.Invoke(new ScriptExecutionContext(this, fn.Callback, sref), args,
+					isMethodCall: thisCall);
+				m_ValueStack.RemoveLast(argsCount + 1);
+				m_ValueStack.Push(ret);
 
 				m_ExecutionStack.Pop();
 
-				return Internal_CheckForTailRequests(null, instructionPtr);
+				return Internal_CheckForTailRequests(null, instructionPtr, steps);
 			}
 			else if (fn.Type == DataType.Function)
 			{
@@ -789,7 +859,7 @@ namespace MoonSharp.Interpreter.Execution.VM
 				for (int i = argsCount; i >= 0; i--)
 					m_ValueStack.Push(tmp[i]);
 
-				return Internal_ExecCall(argsCount + 1, instructionPtr, handler, continuation);
+				return Internal_ExecCall(argsCount + 1, instructionPtr, handler, continuation, steps: steps + 1);
 			}
 
 			throw ScriptRuntimeException.AttemptToCallNonFunc(fn.Type, debugText);
@@ -856,7 +926,7 @@ namespace MoonSharp.Interpreter.Execution.VM
 
 
 
-		private int Internal_CheckForTailRequests(Instruction i, int instructionPtr)
+		private int Internal_CheckForTailRequests(Instruction i, int instructionPtr, int steps = 0)
 		{
 			DynValue tail = m_ValueStack.Peek(0);
 
@@ -871,7 +941,7 @@ namespace MoonSharp.Interpreter.Execution.VM
 				for (int ii = 0; ii < tcd.Args.Length; ii++)
 					m_ValueStack.Push(tcd.Args[ii]);
 
-				return Internal_ExecCall(tcd.Args.Length, instructionPtr, tcd.ErrorHandler, tcd.Continuation, false, null, tcd.ErrorHandlerBeforeUnwind);
+				return Internal_ExecCall(tcd.Args.Length, instructionPtr, tcd.ErrorHandler, tcd.Continuation, false, null, tcd.ErrorHandlerBeforeUnwind, steps + 1);
 			}
 			else if (tail.Type == DataType.YieldRequest)
 			{
@@ -1194,6 +1264,11 @@ namespace MoonSharp.Interpreter.Execution.VM
 
 			if (rs != null && ls != null)
 			{
+				ExecutionLimits limits = m_Script.ExecutionLimits;
+				long length = (long)ls.Length + rs.Length;
+
+				limits.CheckStringLength(length);
+				limits.ChargeCharacters(length);
 				m_ValueStack.Push(DynValue.NewString(ls + rs));
 				return instructionPtr;
 			}

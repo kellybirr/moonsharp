@@ -115,8 +115,7 @@ namespace MoonSharp.Interpreter.Tree.Expressions
 				throw new DynamicExpressionException("Dynamic Expressions cannot define new non-prime tables.");
 			}
 
-			DynValue tval = DynValue.NewPrimeTable();
-			Table t = tval.Table;
+			Table t = Table.NewPrimeTable(context.GetScript());
 
 			int idx = 0;
 			foreach (Expression e in m_PositionalValues)
@@ -129,7 +128,7 @@ namespace MoonSharp.Interpreter.Tree.Expressions
 				t.Set(kvp.Key.Eval(context), kvp.Value.Eval(context));
 			}
 
-			return tval;
+			return DynValue.NewTable(t);
 		}
 	}
 }

@@ -105,7 +105,10 @@ namespace MoonSharp.Interpreter
 
 					string name = (!string.IsNullOrEmpty(attr.Name)) ? attr.Name : mi.Name;
 
-					table.Set(name, DynValue.NewCallback(func, name));
+					CallbackFunction callback = new CallbackFunction(func, name);
+					callback.ReturnsExistingValues = mi.GetCustomAttributes(typeof(ReturnsExistingValuesAttribute), false).ToArray().Length > 0;
+
+					table.Set(name, DynValue.NewCallback(callback));
 				}
 				else if (mi.Name == "MoonSharpInit")
 				{

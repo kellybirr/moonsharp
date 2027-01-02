@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Runtime.ExceptionServices;
 using System.Text;
 
 namespace MoonSharp.Interpreter.CoreLib
@@ -14,6 +15,7 @@ namespace MoonSharp.Interpreter.CoreLib
 	public class TableModule
 	{
 		[MoonSharpModuleMethod]
+		[ReturnsExistingValues]
 		public static DynValue unpack(ScriptExecutionContext executionContext, CallbackArguments args)
 		{
 			DynValue s = args.AsType(0, "unpack", DataType.Table, false);
@@ -24,6 +26,9 @@ namespace MoonSharp.Interpreter.CoreLib
 			int ij = vj.IsNil() ? GetTableLength(executionContext, s) : (int)vj.Number;
 
 			Table t = s.Table;
+
+			// The range can be far longer than the table.
+			executionContext.GetScript().ExecutionLimits.ChargeValueList((long)ij - ii + 1);
 
 			DynValue[] v = new DynValue[ij - ii + 1];
 
@@ -59,20 +64,43 @@ namespace MoonSharp.Interpreter.CoreLib
 
 			int end = GetTableLength(executionContext, vlist);
 
+			// __len can claim any length. Up to the real one, the list is no larger than the table.
+			if (end > vlist.Table.Length)
+				executionContext.GetScript().ExecutionLimits.ChargeValueList(end);
+
 			List<DynValue> values = new List<DynValue>();
 
 			for (int i = 1; i <= end; i++)
 				values.Add(vlist.Table.Get(i));
 
+			// List.Sort wraps or replaces what the comparer throws, so it is noted before Sort sees it.
+			ExceptionDispatchInfo error = null;
+
 			try
 			{
-				values.Sort((a, b) => SortComparer(executionContext, a, b, lt));
+				values.Sort((a, b) =>
+				{
+					try
+					{
+						return SortComparer(executionContext, a, b, lt);
+					}
+					catch (Exception ex) when (Note(ex, out error))
+					{
+						throw; // never reached
+					}
+				});
 			}
-			catch (InvalidOperationException ex)
+			catch (Exception) when (error != null)
 			{
-				if (ex.InnerException is ScriptRuntimeException)
-					throw ex.InnerException;
 			}
+			catch (InvalidOperationException)
+			{
+				// Sort's own complaint about the comparer. The order is then whatever it got to.
+			}
+
+			// Thrown from out here, it doesn't add to the stack when sorts are nested.
+			if (error != null)
+				error.Throw();
 
 			for (int i = 0; i < values.Count; i++)
 			{
@@ -80,6 +108,13 @@ namespace MoonSharp.Interpreter.CoreLib
 			}
 
 			return vlist;
+		}
+
+		/// <summary>An exception filter that notes the exception and lets it pass.</summary>
+		private static bool Note(Exception ex, out ExceptionDispatchInfo noted)
+		{
+			noted = ExceptionDispatchInfo.Capture(ex);
+			return false;
 		}
 
 		private static int SortComparer(ScriptExecutionContext executionContext, DynValue a, DynValue b, DynValue lt)
@@ -167,6 +202,7 @@ namespace MoonSharp.Interpreter.CoreLib
 
 
 		[MoonSharpModuleMethod]
+		[ReturnsExistingValues]
 		public static DynValue remove(ScriptExecutionContext executionContext, CallbackArguments args)
 		{
 			DynValue vlist = args.AsType(0, "table.remove", DataType.Table, false);
@@ -209,7 +245,7 @@ namespace MoonSharp.Interpreter.CoreLib
 			DynValue vend = args.AsType(3, "concat", DataType.Number, true);
 
 			Table list = vlist.Table;
-			string sep = vsep.IsNil() ? "" : vsep.String;
+			string sep = vsep.IsNil() ? "" : vsep.String ?? "";
 			int start = vstart.IsNilOrNan() ? 1 : (int)vstart.Number;
 			int end; 
 
@@ -225,6 +261,7 @@ namespace MoonSharp.Interpreter.CoreLib
 			if (end < start)
 				return DynValue.NewString(string.Empty);
 
+			ExecutionLimits limits = executionContext.GetScript().ExecutionLimits;
 			StringBuilder sb = new StringBuilder();
 
 			for (int i = start; i <= end; i++)
@@ -234,7 +271,9 @@ namespace MoonSharp.Interpreter.CoreLib
 				if (v.Type != DataType.Number && v.Type != DataType.String)
 					throw new ScriptRuntimeException("invalid value ({1}) at index {0} in table for 'concat'", i, v.Type.ToLuaTypeString());
 
-				string s = v.ToPrintString();
+				string s = v.ToPrintString() ?? "";
+
+				limits.CheckStringLength((long)sb.Length + (i != start ? sep.Length : 0) + s.Length);
 
 				if (i != start)
 					sb.Append(sep);
@@ -276,6 +315,7 @@ namespace MoonSharp.Interpreter.CoreLib
 	public class TableModule_Globals
 	{
 		[MoonSharpModuleMethod]
+		[ReturnsExistingValues]
 		public static DynValue unpack(ScriptExecutionContext executionContext, CallbackArguments args)
 		{
 			return TableModule.unpack(executionContext, args);

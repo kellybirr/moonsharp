@@ -151,10 +151,10 @@ namespace MoonSharp.Interpreter.CoreLib
 				return DynValue.NewTable(t);
 			}
 
-			else return DynValue.NewString(StrFTime(format, reference));
+			else return DynValue.NewString(StrFTime(format, reference, executionContext.GetScript().ExecutionLimits));
 		}
 
-		private static string StrFTime(string format, DateTime d)
+		private static string StrFTime(string format, DateTime d, ExecutionLimits limits)
 		{
 			// ref: http://www.cplusplus.com/reference/ctime/strftime/
 
@@ -196,6 +196,9 @@ namespace MoonSharp.Interpreter.CoreLib
 			for (int i = 0; i < format.Length; i++)
 			{
 				char c = format[i];
+
+				// One specifier can add a whole date, so check as it grows.
+				limits.CheckStringLength(sb.Length);
 
 				if (c == '%')
 				{
@@ -280,6 +283,7 @@ namespace MoonSharp.Interpreter.CoreLib
 				}
 			}
 
+			limits.CheckStringLength(sb.Length);
 			return sb.ToString();
 		}
 	}

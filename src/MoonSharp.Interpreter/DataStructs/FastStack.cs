@@ -27,7 +27,9 @@ namespace MoonSharp.Interpreter.DataStructs
 
 		public T Push(T item)
 		{
-			m_Storage[m_HeadIdx++] = item;
+			// Counted once it is stored, so that a full stack still has a valid count.
+			m_Storage[m_HeadIdx] = item;
+			++m_HeadIdx;
 			return item;
 		}
 
@@ -73,7 +75,7 @@ namespace MoonSharp.Interpreter.DataStructs
 			{
 				int oldhead = m_HeadIdx;
 				m_HeadIdx -= cnt;
-				Zero(m_HeadIdx, oldhead);
+				Zero(m_HeadIdx, oldhead - 1);
 			}
 		}
 

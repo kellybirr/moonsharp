@@ -55,8 +55,45 @@ namespace MoonSharp.Interpreter
 					isMethodCall = (args.Count > 0 && args[0].Type == DataType.UserData);
 			}
 
-			return ClrCallback(executionContext, new CallbackArguments(args, isMethodCall));
+			ExecutionLimits limits = executionContext != null ? executionContext.GetScript().ExecutionLimits : null;
+
+			if (limits == null)
+				return ClrCallback(executionContext, new CallbackArguments(args, isMethodCall));
+
+			// One library call can take long and is only an instruction or so.
+			limits.ThrowIfCanceled();
+
+			DynValue ret;
+
+			if (limits.MaxCallbackDepth.HasValue)
+			{
+				limits.EnterClrFunction();
+
+				try
+				{
+					ret = ClrCallback(executionContext, new CallbackArguments(args, isMethodCall));
+				}
+				finally
+				{
+					limits.LeaveClrFunction();
+				}
+			}
+			else
+			{
+				ret = ClrCallback(executionContext, new CallbackArguments(args, isMethodCall));
+			}
+
+			if (!ReturnsExistingValues)
+				limits.ChargeStrings(ret);
+
+			return ret;
 		}
+
+		/// <summary>
+		/// Set on the library's own functions that never build a string. The strings that any other CLR
+		/// function returns are charged to the script's string budget, in <see cref="Invoke"/>.
+		/// </summary>
+		internal bool ReturnsExistingValues { get; set; }
 
 		/// <summary>
 		/// Gets or sets the default access mode used when marshalling delegates

@@ -28,29 +28,35 @@ namespace MoonSharp.Interpreter.CoreLib
 		public static DynValue dump(ScriptExecutionContext executionContext, CallbackArguments args)
 		{
 			DynValue fn = args.AsType(0, "dump", DataType.Function, false);
+			byte[] bytes;
 
 			try
 			{
-				byte[] bytes;
 				using (MemoryStream ms = new MemoryStream())
 				{
 					executionContext.GetScript().Dump(fn, ms);
 					ms.Seek(0, SeekOrigin.Begin);
 					bytes = ms.ToArray();
 				}
-				string base64 = Convert.ToBase64String(bytes);
-				return DynValue.NewString(BASE64_DUMP_HEADER + base64);
 			}
 			catch (Exception ex)
 			{
 				throw new ScriptRuntimeException(ex.Message);
 			}
+
+			// Outside the try block, which would turn a breach into an ordinary error.
+			executionContext.GetScript().ExecutionLimits.CheckStringLength(
+				BASE64_DUMP_HEADER.Length + (bytes.Length + 2L) / 3 * 4);
+
+			return DynValue.NewString(BASE64_DUMP_HEADER + Convert.ToBase64String(bytes));
 		}
 
 
 		[MoonSharpModuleMethod]
 		public static DynValue @char(ScriptExecutionContext executionContext, CallbackArguments args)
 		{
+			executionContext.GetScript().ExecutionLimits.CheckStringLength(args.Count);
+
 			StringBuilder sb = new StringBuilder(args.Count);
 
 			for (int i = 0; i < args.Count; i++)
@@ -86,7 +92,7 @@ namespace MoonSharp.Interpreter.CoreLib
 			DynValue vi = args.AsType(1, "byte", DataType.Number, true);
 			DynValue vj = args.AsType(2, "byte", DataType.Number, true);
 
-			return PerformByteLike(vs, vi, vj,
+			return PerformByteLike(executionContext, vs, vi, vj,
 				i => Unicode2Ascii(i));
 		}
 
@@ -97,7 +103,7 @@ namespace MoonSharp.Interpreter.CoreLib
 			DynValue vi = args.AsType(1, "unicode", DataType.Number, true);
 			DynValue vj = args.AsType(2, "unicode", DataType.Number, true);
 
-			return PerformByteLike(vs, vi, vj, i => i);
+			return PerformByteLike(executionContext, vs, vi, vj, i => i);
 		}
 
 		private static int Unicode2Ascii(int i)
@@ -108,12 +114,15 @@ namespace MoonSharp.Interpreter.CoreLib
 			return (int)'?';
 		}
 
-		private static DynValue PerformByteLike(DynValue vs, DynValue vi, DynValue vj, Func<int, int> filter)
+		private static DynValue PerformByteLike(ScriptExecutionContext executionContext, DynValue vs, DynValue vi, DynValue vj,
+			Func<int, int> filter)
 		{
             StringRange range = StringRange.FromLuaRange(vi, vj, null);
             string s = range.ApplyToString(vs.String);
 
             int length = s.Length;
+			executionContext.GetScript().ExecutionLimits.ChargeValueList(length);
+
 			DynValue[] rets = new DynValue[length];
 
             for (int i = 0; i < length; ++i)
@@ -181,6 +190,7 @@ namespace MoonSharp.Interpreter.CoreLib
         public static DynValue lower(ScriptExecutionContext executionContext, CallbackArguments args)
         {
             DynValue arg_s = args.AsType(0, "lower", DataType.String, false);
+			executionContext.GetScript().ExecutionLimits.CheckStringLength(arg_s.String.Length);
             return DynValue.NewString(arg_s.String.ToLower());
         }
 
@@ -188,6 +198,7 @@ namespace MoonSharp.Interpreter.CoreLib
         public static DynValue upper(ScriptExecutionContext executionContext, CallbackArguments args)
         {
             DynValue arg_s = args.AsType(0, "upper", DataType.String, false);
+			executionContext.GetScript().ExecutionLimits.CheckStringLength(arg_s.String.Length);
             return DynValue.NewString(arg_s.String.ToUpper());
         }
 
@@ -204,6 +215,11 @@ namespace MoonSharp.Interpreter.CoreLib
             }
 
 			string sep = (arg_sep.IsNotNil()) ? arg_sep.String : null;
+
+			// The length is worked out as a double: the count can be far past what an int holds.
+			double times = Math.Floor(arg_n.Number);
+			double length = arg_s.String.Length * times + (sep != null ? sep.Length * (times - 1) : 0);
+			executionContext.GetScript().ExecutionLimits.CheckStringLength(length >= long.MaxValue ? long.MaxValue : (long)length);
 
             int count = (int)arg_n.Number;
             StringBuilder result = new StringBuilder(arg_s.String.Length * count);
@@ -237,6 +253,7 @@ namespace MoonSharp.Interpreter.CoreLib
                 return DynValue.NewString("");
             }
 
+			executionContext.GetScript().ExecutionLimits.CheckStringLength(arg_s.String.Length);
             char[] elements = arg_s.String.ToCharArray();
             Array.Reverse(elements);
 
@@ -251,6 +268,7 @@ namespace MoonSharp.Interpreter.CoreLib
             DynValue arg_j = args.AsType(2, "sub", DataType.Number, true);
 
 			StringRange range = StringRange.FromLuaRange(arg_i, arg_j, -1);
+			executionContext.GetScript().ExecutionLimits.CheckStringLength(range.LengthIn(arg_s.String));
             string s = range.ApplyToString(arg_s.String);
 
             return DynValue.NewString(s);

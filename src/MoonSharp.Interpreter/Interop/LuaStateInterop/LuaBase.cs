@@ -106,17 +106,19 @@ namespace MoonSharp.Interpreter.Interop.LuaStateInterop
 
 		protected static void LuaLAddValue(LuaLBuffer b)
 		{
-			b.StringBuilder.Append(b.LuaState.Pop().ToPrintString());
+			LuaLAddString(b, b.LuaState.Pop().ToPrintString() ?? "");
 		}
 
 		protected static void LuaLAddLString(LuaLBuffer b, CharPtr s, uint p)
 		{
+			b.CheckAppend(p);
 			b.StringBuilder.Append(s.ToString((int)p));
 		}
 
 		protected static void LuaLAddString(LuaLBuffer b, string s)
 		{
-			b.StringBuilder.Append(s.ToString());
+			b.CheckAppend(s.Length);
+			b.StringBuilder.Append(s);
 		}
 
 
@@ -159,6 +161,7 @@ namespace MoonSharp.Interpreter.Interop.LuaStateInterop
 
 		protected static void LuaLAddChar(LuaLBuffer b, char p)
 		{
+			b.CheckAppend(1);
 			b.StringBuilder.Append(p);
 		}
 
@@ -178,6 +181,7 @@ namespace MoonSharp.Interpreter.Interop.LuaStateInterop
 
 		protected static void LuaPushLString(LuaState L, CharPtr s, uint len)
 		{
+			L.ExecutionContext.GetScript().ExecutionLimits.CheckStringLength(len);
 			string ss = s.ToString((int)len);
 			L.Push(DynValue.NewString(ss));
 		}

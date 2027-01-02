@@ -77,11 +77,76 @@ namespace MoonSharp.Interpreter.CoreLib.StringLib
 		public const int CAP_UNFINISHED = (-1);
 		public const int CAP_POSITION = (-2);
 
+		/// <summary>
+		/// Counts what the matcher does against the script's instruction budget and cancellation token.
+		/// One call can do far more work than the instructions around it, so every loop here counts.
+		/// </summary>
+		public class StepCounter
+		{
+			private const int BATCH = 1024;
+			private readonly ExecutionLimits m_Limits; // null if nothing limits the script
+
+			public StepCounter(LuaState L)
+			{
+				ExecutionLimits limits = L.ExecutionContext.GetScript().ExecutionLimits;
+
+				if (limits.Enabled)
+					m_Limits = limits;
+			}
+
+			public void Add(int count = 1)
+			{
+				if (m_Limits != null)
+					m_Limits.CountSteps(count);
+			}
+
+			/// <summary>For copying strings in and out, which is much cheaper than matching.</summary>
+			public void AddCopy(uint length)
+			{
+				Add((int)(length / 16));
+			}
+
+			/// <summary>As memcmp, for equality only.</summary>
+			public bool AreEqual(CharPtr a, CharPtr b, uint size)
+			{
+				int i = 0, counted = 0;
+				for (; i < size && a[i] == b[i]; i++)
+				{
+					if (i - counted == BATCH)
+					{
+						Add(BATCH);
+						counted = i;
+					}
+				}
+				Add(i - counted + 1);
+				return i >= size;
+			}
+
+			/// <summary>As memchr.</summary>
+			public CharPtr IndexOf(CharPtr s, char c, uint count)
+			{
+				int i = 0, counted = 0;
+				for (; i < count && s[i] != c; i++)
+				{
+					if (i - counted == BATCH)
+					{
+						Add(BATCH);
+						counted = i;
+					}
+				}
+				Add(i - counted + 1);
+				return i < count ? s + i : null;
+			}
+		}
+
 		public class MatchState
 		{
 
-			public MatchState()
+			public MatchState(LuaState L)
 			{
+				this.L = L;
+				steps = new StepCounter(L);
+
 				for (int i = 0; i < LUA_MAXCAPTURES; i++)
 					capture[i] = new capture_();
 			}
@@ -90,6 +155,7 @@ namespace MoonSharp.Interpreter.CoreLib.StringLib
 			public CharPtr src_init;  /* init of source string */
 			public CharPtr src_end;  /* end (`\0') of source string */
 			public LuaState L;
+			public StepCounter steps;
 			public int level;  /* total number of captures (finished or unfinished) */
 
 			public class capture_
@@ -143,6 +209,7 @@ namespace MoonSharp.Interpreter.CoreLib.StringLib
 						if (p[0] == '^') p = p.next();
 						do
 						{  /* look for a `]' */
+							ms.steps.Add();
 							if (p[0] == '\0')
 								LuaLError(ms.L, "malformed pattern (missing " + LUA_QL("]") + ")");
 							c = p[0];
@@ -184,7 +251,7 @@ namespace MoonSharp.Interpreter.CoreLib.StringLib
 
 
 
-		private static int matchbracketclass(int c, CharPtr p, CharPtr ec)
+		private static int matchbracketclass(MatchState ms, int c, CharPtr p, CharPtr ec)
 		{
 			int sig = 1;
 			if (p[1] == '^')
@@ -194,6 +261,7 @@ namespace MoonSharp.Interpreter.CoreLib.StringLib
 			}
 			while ((p = p.next()) < ec)
 			{
+				ms.steps.Add();
 				if (p == L_ESC)
 				{
 					p = p.next();
@@ -212,13 +280,13 @@ namespace MoonSharp.Interpreter.CoreLib.StringLib
 		}
 
 
-		private static int singlematch(int c, CharPtr p, CharPtr ep)
+		private static int singlematch(MatchState ms, int c, CharPtr p, CharPtr ep)
 		{
 			switch (p[0])
 			{
 				case '.': return 1;  /* matches any char */
 				case L_ESC: return match_class((char)c, (char)(p[1]));
-				case '[': return matchbracketclass(c, p, ep - 1);
+				case '[': return matchbracketclass(ms, c, p, ep - 1);
 				default: return ((byte)(p[0]) == c) ? 1 : 0;
 			}
 		}
@@ -237,6 +305,7 @@ namespace MoonSharp.Interpreter.CoreLib.StringLib
 				int cont = 1;
 				while ((s = s.next()) < ms.src_end)
 				{
+					ms.steps.Add();
 					if (s[0] == e)
 					{
 						if (--cont == 0) return s + 1;
@@ -252,8 +321,11 @@ namespace MoonSharp.Interpreter.CoreLib.StringLib
 										 CharPtr p, CharPtr ep)
 		{
 			ptrdiff_t i = 0;  /* counts maximum expand for item */
-			while ((s + i < ms.src_end) && (singlematch((byte)(s[i]), p, ep) != 0))
+			while ((s + i < ms.src_end) && (singlematch(ms, (byte)(s[i]), p, ep) != 0))
+			{
+				ms.steps.Add();
 				i++;
+			}
 			/* keeps trying to match with the maximum repetitions */
 			while (i >= 0)
 			{
@@ -273,7 +345,7 @@ namespace MoonSharp.Interpreter.CoreLib.StringLib
 				CharPtr res = match(ms, s, ep + 1);
 				if (res != null)
 					return res;
-				else if ((s < ms.src_end) && (singlematch((byte)(s[0]), p, ep) != 0))
+				else if ((s < ms.src_end) && (singlematch(ms, (byte)(s[0]), p, ep) != 0))
 					s = s.next();  /* try with one more repetition */
 				else return null;
 			}
@@ -313,7 +385,7 @@ namespace MoonSharp.Interpreter.CoreLib.StringLib
 			l = check_capture(ms, l);
 			len = (uint)ms.capture[l].len;
 			if ((uint)(ms.src_end - s) >= len &&
-				memcmp(ms.capture[l].init, s, len) == 0)
+				ms.steps.AreEqual(ms.capture[l].init, s, len))
 				return s + len;
 			else return null;
 		}
@@ -322,11 +394,22 @@ namespace MoonSharp.Interpreter.CoreLib.StringLib
 
 		private static CharPtr match(MatchState ms, CharPtr s, CharPtr p)
 		{
-			s = new CharPtr(s);
-			p = new CharPtr(p);
 			if (ms.matchdepth-- == 0)
 				LuaLError(ms.L, "pattern too complex");
+
+			CharPtr res = do_match(ms, s, p);
+
+			ms.matchdepth++; /* only the levels still open count */
+			return res;
+		}
+
+
+		private static CharPtr do_match(MatchState ms, CharPtr s, CharPtr p)
+		{
+			s = new CharPtr(s);
+			p = new CharPtr(p);
 		init: /* using goto's to optimize tail recursion */
+			ms.steps.Add();
 			switch (p[0])
 			{
 				case '(':
@@ -359,8 +442,8 @@ namespace MoonSharp.Interpreter.CoreLib.StringLib
 														   LUA_QL("%f") + " in pattern");
 									ep = classend(ms, p);  /* points to what is next */
 									previous = (s == ms.src_init) ? '\0' : s[-1];
-									if ((matchbracketclass((byte)(previous), p, ep - 1) != 0) ||
-									   (matchbracketclass((byte)(s[0]), p, ep - 1) == 0)) return null;
+									if ((matchbracketclass(ms, (byte)(previous), p, ep - 1) != 0) ||
+									   (matchbracketclass(ms, (byte)(s[0]), p, ep - 1) == 0)) return null;
 									p = ep; goto init;  /* else return match(ms, s, ep); */
 								}
 							default:
@@ -374,7 +457,7 @@ namespace MoonSharp.Interpreter.CoreLib.StringLib
 									//ismeretlen hiba miatt lett ide átmásolva
 									{  /* it is a pattern item */
 										CharPtr ep = classend(ms, p);  /* points to what is next */
-										int m = (s < ms.src_end) && (singlematch((byte)(s[0]), p, ep) != 0) ? 1 : 0;
+										int m = (s < ms.src_end) && (singlematch(ms, (byte)(s[0]), p, ep) != 0) ? 1 : 0;
 										switch (ep[0])
 										{
 											case '?':
@@ -421,7 +504,7 @@ namespace MoonSharp.Interpreter.CoreLib.StringLib
 				dflt:
 					{  /* it is a pattern item */
 						CharPtr ep = classend(ms, p);  /* points to what is next */
-						int m = (s < ms.src_end) && (singlematch((byte)(s[0]), p, ep) != 0) ? 1 : 0;
+						int m = (s < ms.src_end) && (singlematch(ms, (byte)(s[0]), p, ep) != 0) ? 1 : 0;
 						switch (ep[0])
 						{
 							case '?':
@@ -455,7 +538,7 @@ namespace MoonSharp.Interpreter.CoreLib.StringLib
 
 
 
-		private static CharPtr lmemfind(CharPtr s1, uint l1,
+		private static CharPtr lmemfind(StepCounter steps, CharPtr s1, uint l1,
 									   CharPtr s2, uint l2)
 		{
 			if (l2 == 0) return s1;  /* empty strings are everywhere */
@@ -465,10 +548,10 @@ namespace MoonSharp.Interpreter.CoreLib.StringLib
 				CharPtr init;  /* to search for a `*s2' inside `s1' */
 				l2--;  /* 1st char will be checked by `memchr' */
 				l1 = l1 - l2;  /* `s2' cannot be found after that */
-				while (l1 > 0 && (init = memchr(s1, s2[0], l1)) != null)
+				while (l1 > 0 && (init = steps.IndexOf(s1, s2[0], l1)) != null)
 				{
 					init = init.next();   /* 1st char is already checked */
-					if (memcmp(init, s2 + 1, l2) == 0)
+					if (steps.AreEqual(init, s2 + 1, l2))
 						return init - 1;
 					else
 					{  /* correct `l1' and `s1' to try again */
@@ -520,6 +603,10 @@ namespace MoonSharp.Interpreter.CoreLib.StringLib
 			CharPtr s = LuaLCheckLString(L, 1, out l1);
 			CharPtr p = PatchPattern(LuaLCheckLString(L, 2, out l2));
 
+			StepCounter steps = new StepCounter(L);
+			steps.AddCopy(l1);
+			steps.Add((int)l2);
+
 			ptrdiff_t init = posrelat(LuaLOptInteger(L, 3, 1), l1) - 1;
 			if (init < 0) init = 0;
 			else if ((uint)(init) > l1) init = (ptrdiff_t)l1;
@@ -527,7 +614,7 @@ namespace MoonSharp.Interpreter.CoreLib.StringLib
 				strpbrk(p, SPECIALS) == null))
 			{  /* or no special characters? */
 				/* do a plain search */
-				CharPtr s2 = lmemfind(s + init, (uint)(l1 - init), p, (uint)(l2));
+				CharPtr s2 = lmemfind(steps, s + init, (uint)(l1 - init), p, (uint)(l2));
 				if (s2 != null)
 				{
 					LuaPushInteger(L, s2 - s + 1);
@@ -537,7 +624,7 @@ namespace MoonSharp.Interpreter.CoreLib.StringLib
 			}
 			else
 			{
-				MatchState ms = new MatchState();
+				MatchState ms = new MatchState(L);
 				int anchor = 0;
 				if (p[0] == '^')
 				{
@@ -545,7 +632,6 @@ namespace MoonSharp.Interpreter.CoreLib.StringLib
 					anchor = 1;
 				}
 				CharPtr s1 = s + init;
-				ms.L = L;
 				ms.matchdepth = MAXCCALLS;
 				ms.src_init = s;
 				ms.src_end = s + l1;
@@ -595,12 +681,11 @@ namespace MoonSharp.Interpreter.CoreLib.StringLib
 
 		private static int gmatch_aux(LuaState L, GMatchAuxData auxdata)
 		{
-			MatchState ms = new MatchState();
+			MatchState ms = new MatchState(L);
 			uint ls = auxdata.LS;
 			CharPtr s = auxdata.S;
 			CharPtr p = auxdata.P;
 			CharPtr src;
-			ms.L = L;
 			ms.matchdepth = MAXCCALLS;
 			ms.src_init = s;
 			ms.src_end = s + ls;
@@ -638,6 +723,8 @@ namespace MoonSharp.Interpreter.CoreLib.StringLib
 			string s = ArgAsType(L, 1, DataType.String, false).String;
 			string p = PatchPattern(ArgAsType(L, 2, DataType.String, false).String);
 
+			L.ExecutionContext.GetScript().ExecutionLimits.ChargeMatchIterator(s, p);
+			new StepCounter(L).AddCopy((uint)s.Length + (uint)p.Length);
 
 			C.AdditionalData = new GMatchAuxData()
 			{
@@ -664,6 +751,7 @@ namespace MoonSharp.Interpreter.CoreLib.StringLib
 		{
 			uint l, i;
 			CharPtr news = LuaToLString(ms.L, 3, out l);
+			ms.steps.Add((int)l);
 			for (i = 0; i < l; i++)
 			{
 				if (news[i] != L_ESC)
@@ -711,6 +799,9 @@ namespace MoonSharp.Interpreter.CoreLib.StringLib
 						int n;
 						LuaPushValue(L, 3);
 						n = push_captures(ms, s, e);
+						/* the callback may keep them */
+						for (int i = 0; i < n; i++)
+							L.ExecutionContext.GetScript().ExecutionLimits.ChargeStrings(L.Top(i));
 						LuaCall(L, n, 1);
 						break;
 					}
@@ -747,14 +838,14 @@ namespace MoonSharp.Interpreter.CoreLib.StringLib
 				anchor = 1;
 			}
 			int n = 0;
-			MatchState ms = new MatchState();
+			MatchState ms = new MatchState(L);
+			ms.steps.AddCopy(srcl + (uint)p.chars.Length);
 			LuaLBuffer b = new LuaLBuffer(L);
 			LuaLArgCheck(L, tr == LUA_TNUMBER || tr == LUA_TSTRING ||
 							 tr == LUA_TFUNCTION || tr == LUA_TTABLE ||
 							 tr == LUA_TUSERDATA, 3,
 								"string/function/table expected");
 			LuaLBuffInit(L, b);
-			ms.L = L;
 			ms.matchdepth = MAXCCALLS;
 			ms.src_init = src;
 			ms.src_end = src + srcl;

@@ -20,7 +20,9 @@ namespace MoonSharp.Interpreter.CoreLib
 			UserData.RegisterType<DynamicExprWrapper>(InteropAccessMode.HideMembers);
 		}
 
+		// The strings an expression builds are charged as it builds them.
 		[MoonSharpModuleMethod]
+		[ReturnsExistingValues]
 		public static DynValue eval(ScriptExecutionContext executionContext, CallbackArguments args)
 		{
 			try
@@ -40,6 +42,7 @@ namespace MoonSharp.Interpreter.CoreLib
 				else
 				{
 					DynValue vs = args.AsType(0, "dynamic.eval", DataType.String, false);
+					executionContext.GetScript().ExecutionLimits.ChargeSource(vs.String.Length);
 					DynamicExpression expr = executionContext.GetScript().CreateDynamicExpression(vs.String);
 					return expr.Evaluate(executionContext);
 				}
@@ -56,6 +59,7 @@ namespace MoonSharp.Interpreter.CoreLib
 			try
 			{
 				DynValue vs = args.AsType(0, "dynamic.prepare", DataType.String, false);
+				executionContext.GetScript().ExecutionLimits.ChargeSource(vs.String.Length);
 				DynamicExpression expr = executionContext.GetScript().CreateDynamicExpression(vs.String);
 				return UserData.Create(new DynamicExprWrapper() { Expr = expr });
 			}

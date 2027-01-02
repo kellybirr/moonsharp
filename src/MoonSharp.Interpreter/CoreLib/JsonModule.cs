@@ -16,7 +16,12 @@ namespace MoonSharp.Interpreter.CoreLib
 			{
 				DynValue vs = args.AsType(0, "parse", DataType.String, false);
 				DynValue parseEmptyArrays = args.AsType(1, "parse", DataType.Boolean, false);
-				return JsonTableConverter.ParseString(vs.String, executionContext.GetScript(), parseEmptyArrays.Boolean);
+
+				// The strings it copies out are inside the table, where the CLR-call path doesn't see them.
+				ExecutionLimits limits = executionContext.GetScript().ExecutionLimits;
+				limits.ChargeCharacters(vs.String.Length);
+
+				return JsonTableConverter.ParseString(vs.String, executionContext.GetScript(), parseEmptyArrays.Boolean, limits);
 			}
 			catch (SyntaxErrorException ex)
 			{
@@ -29,7 +34,7 @@ namespace MoonSharp.Interpreter.CoreLib
 		{
 			try
 			{
-				string s = JsonTableConverter.ObjectToJson(args[0]);
+				string s = JsonTableConverter.ObjectToJson(args[0], executionContext.GetScript().ExecutionLimits);
 				return DynValue.NewString(s);
 			}
 			catch (SyntaxErrorException ex)

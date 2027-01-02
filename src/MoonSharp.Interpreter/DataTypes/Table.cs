@@ -14,6 +14,7 @@ namespace MoonSharp.Interpreter
 		readonly LinkedListIndex<string, TablePair> m_StringMap;
 		readonly LinkedListIndex<int, TablePair> m_ArrayMap;
 		readonly Script m_Owner;
+		readonly ExecutionLimits m_Limits;
 
 		int m_InitArray = 0;
 		int m_CachedLength = -1;
@@ -24,12 +25,30 @@ namespace MoonSharp.Interpreter
 		/// </summary>
 		/// <param name="owner">The owner script.</param>
 		public Table(Script owner)
+			: this(owner, owner != null ? owner.ExecutionLimits : null)
 		{
+		}
+
+		private Table(Script owner, ExecutionLimits limits)
+		{
+			if (limits != null)
+				limits.ChargeEntries(1);
+
+			m_Limits = limits;
 			m_Values = new LinkedList<TablePair>();
 			m_StringMap = new LinkedListIndex<string, TablePair>(m_Values);
 			m_ArrayMap = new LinkedListIndex<int, TablePair>(m_Values);
 			m_ValueMap = new LinkedListIndex<DynValue, TablePair>(m_Values);
 			m_Owner = owner;
+		}
+
+		/// <summary>
+		/// Creates a prime table for a running script. It has no owner, so it can be shared, but it
+		/// always counts against the limits of the script that created it.
+		/// </summary>
+		internal static Table NewPrimeTable(Script creator)
+		{
+			return new Table(null, creator.ExecutionLimits);
 		}
 
 		/// <summary>
@@ -200,6 +219,11 @@ namespace MoonSharp.Interpreter
 					}
 				}
 			}
+
+			// A new entry, even one set to nil: it takes a node until dead keys are collected.
+			// Charged last, so a breach leaves the table consistent.
+			if (prev.Value == null && m_Limits != null)
+				m_Limits.ChargeEntries(1);
 		}
 
 		/// <summary>

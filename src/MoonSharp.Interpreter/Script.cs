@@ -92,7 +92,7 @@ namespace MoonSharp.Interpreter
 		public ScriptOptions Options { get; private set; }
 
 		/// <summary>
-		/// Execution limits (instruction budget / cancellation) enforced by the VM loop.
+		/// Limits on instructions, cancellation and memory for this script.
 		/// </summary>
 		public ExecutionLimits ExecutionLimits { get { return m_ExecutionLimits; } }
 
@@ -174,7 +174,7 @@ namespace MoonSharp.Interpreter
 		{
 			this.CheckScriptOwnership(globalTable);
 
-			if (code.StartsWith(StringModule.BASE64_DUMP_HEADER))
+			if (IsBinaryChunk(code))
 			{
 				code = code.Substring(StringModule.BASE64_DUMP_HEADER.Length);
 				byte[] data = Convert.FromBase64String(code);
@@ -196,6 +196,14 @@ namespace MoonSharp.Interpreter
 			SignalByteCodeChange();
 
 			return MakeClosure(address, globalTable ?? m_GlobalTable);
+		}
+
+		/// <summary>
+		/// Whether <see cref="LoadString"/> would read this as bytecode from string.dump, not as source.
+		/// </summary>
+		internal static bool IsBinaryChunk(string code)
+		{
+			return code.StartsWith(StringModule.BASE64_DUMP_HEADER, StringComparison.Ordinal);
 		}
 
 		/// <summary>
@@ -287,6 +295,17 @@ namespace MoonSharp.Interpreter
 		/// </returns>
 		public DynValue LoadFile(string filename, Table globalContext = null, string friendlyFilename = null)
 		{
+			return LoadFile(filename, globalContext, friendlyFilename, null);
+		}
+
+		/// <summary>As LoadFile, when it is the script that asks: what it loads is charged to its limits.</summary>
+		internal DynValue LoadFileForScript(string filename, Table globalContext = null)
+		{
+			return LoadFile(filename, globalContext, null, ExecutionLimits);
+		}
+
+		private DynValue LoadFile(string filename, Table globalContext, string friendlyFilename, ExecutionLimits limits)
+		{
 			this.CheckScriptOwnership(globalContext);
 
 #pragma warning disable 618
@@ -297,10 +316,16 @@ namespace MoonSharp.Interpreter
 
 			if (code is string)
 			{
+				if (limits != null)
+					limits.ChargeSource(((string)code).Length);
+
 				return LoadString((string)code, globalContext, friendlyFilename ?? filename);
 			}
 			else if (code is byte[])
 			{
+				if (limits != null)
+					limits.ChargeSource(((byte[])code).Length);
+
 				using (MemoryStream ms = new MemoryStream((byte[])code))
 					return LoadStream(ms, globalContext, friendlyFilename ?? filename);
 			}
@@ -308,6 +333,9 @@ namespace MoonSharp.Interpreter
 			{
 				try
 				{
+					if (limits != null)
+						limits.ChargeSource(((Stream)code).Length);
+
 					return LoadStream((Stream)code, globalContext, friendlyFilename ?? filename);
 				}
 				finally
@@ -485,7 +513,7 @@ namespace MoonSharp.Interpreter
 			}
 			else if (function.Type == DataType.ClrFunction)
 			{
-				return function.Callback.ClrCallback(this.CreateDynamicExecutionContext(function.Callback), new CallbackArguments(args, false));
+				return function.Callback.Invoke(this.CreateDynamicExecutionContext(function.Callback), args);
 			}
 
 			return m_MainProcessor.Call(function, args);
@@ -667,6 +695,17 @@ namespace MoonSharp.Interpreter
 		/// <exception cref="ScriptRuntimeException">Raised if module is not found</exception>
 		public DynValue RequireModule(string modname, Table globalContext = null)
 		{
+			return RequireModule(modname, globalContext, null);
+		}
+
+		/// <summary>As RequireModule, when it is the script that asks: what it loads is charged to its limits.</summary>
+		internal DynValue RequireModuleForScript(string modname)
+		{
+			return RequireModule(modname, null, ExecutionLimits);
+		}
+
+		private DynValue RequireModule(string modname, Table globalContext, ExecutionLimits limits)
+		{
 			this.CheckScriptOwnership(globalContext);
 
 			Table globals = globalContext ?? m_GlobalTable;
@@ -675,7 +714,7 @@ namespace MoonSharp.Interpreter
 			if (filename == null)
 				throw new ScriptRuntimeException("module '{0}' not found", modname);
 
-			DynValue func = LoadFile(filename, globalContext, filename);
+			DynValue func = LoadFile(filename, globalContext, filename, limits);
 			return func;
 		}
 

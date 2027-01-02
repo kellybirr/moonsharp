@@ -75,7 +75,8 @@ namespace MoonSharp.Interpreter.Tests
 
 			foreach (Type t in types)
 			{
-				MethodInfo[] tests = Framework.Do.GetMethods(t).Where(m => m.GetCustomAttributes(typeof(TestAttribute), true).Any()).ToArray();
+				MethodInfo[] tests = Framework.Do.GetMethods(t).Where(m => m.GetCustomAttributes(typeof(TestAttribute), true).Any()
+					|| m.GetCustomAttributes(typeof(TestCaseAttribute), true).Any()).ToArray();
 				//Console_WriteLine("Testing {0} - {1} tests found.", t.Name, tests.Length);
 
 				foreach (MethodInfo mi in tests)
@@ -96,21 +97,24 @@ namespace MoonSharp.Interpreter.Tests
 						continue;
 					}
 
-					TestResult tr = RunTest(t, mi);
-
-					if (tr.Type != TestResultType.Message)
+					foreach (object[] args in GetTestArguments(mi))
 					{
-						if (tr.Type == TestResultType.Fail)
-							++Fail;
-						else if (tr.Type == TestResultType.Ok)
-							++Ok;
-						else
-							++Skipped;
+						TestResult tr = RunTest(t, mi, args);
 
-						++Total;
+						if (tr.Type != TestResultType.Message)
+						{
+							if (tr.Type == TestResultType.Fail)
+								++Fail;
+							else if (tr.Type == TestResultType.Ok)
+								++Ok;
+							else
+								++Skipped;
+
+							++Total;
+						}
+
+						yield return tr;
 					}
-
-					yield return tr;
 				}
 			}
 
@@ -127,7 +131,18 @@ namespace MoonSharp.Interpreter.Tests
 			});
 		}
 
-		private static TestResult RunTest(Type t, MethodInfo mi)
+		// One set of arguments per [TestCase], or a single empty set for a plain [Test].
+		private static IEnumerable<object[]> GetTestArguments(MethodInfo mi)
+		{
+			object[][] cases = mi.GetCustomAttributes(typeof(TestCaseAttribute), true)
+				.Cast<TestCaseAttribute>()
+				.Select(c => c.Arguments)
+				.ToArray();
+
+			return cases.Length > 0 ? cases : new object[][] { new object[0] };
+		}
+
+		private static TestResult RunTest(Type t, MethodInfo mi, object[] args)
 		{
 			if (mi.GetCustomAttributes(typeof(IgnoreAttribute), true).Any())
 			{
@@ -147,7 +162,7 @@ namespace MoonSharp.Interpreter.Tests
 			try
 			{
 				object o = Activator.CreateInstance(t);
-				mi.Invoke(o, new object[0]);
+				mi.Invoke(o, args);
 
 				if (expectedEx != null)
 				{

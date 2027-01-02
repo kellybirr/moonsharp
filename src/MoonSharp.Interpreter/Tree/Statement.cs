@@ -13,6 +13,14 @@ namespace MoonSharp.Interpreter.Tree
 
 		protected static Statement CreateStatement(ScriptLoadingContext lcontext, out bool forceLast)
 		{
+			int outerDepth = lcontext.EnterLevel();
+			Statement s = ParseStatement(lcontext, out forceLast);
+			lcontext.LeaveLevel(outerDepth);
+			return s;
+		}
+
+		private static Statement ParseStatement(ScriptLoadingContext lcontext, out bool forceLast)
+		{
 			Token tkn = lcontext.Lexer.Current;
 
 			forceLast = false;

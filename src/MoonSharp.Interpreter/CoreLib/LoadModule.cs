@@ -74,7 +74,10 @@ namespace MoonSharp.Interpreter.CoreLib
 					{
 						DynValue ret = executionContext.GetScript().Call(ld);
 						if (ret.Type == DataType.String && ret.String.Length > 0)
+						{
+							S.ExecutionLimits.CheckStringLength((long)script.Length + ret.String.Length);
 							script += ret.String;
+						}
 						else if (ret.IsNil())
 							break;
 						else
@@ -93,6 +96,13 @@ namespace MoonSharp.Interpreter.CoreLib
 				DynValue source = args.AsType(1, "load", DataType.String, true);
 				DynValue env = args.AsType(3, "load", DataType.Table, true);
 
+				// The VM trusts bytecode: a few characters of it can ask for any amount of memory.
+				if (S.ExecutionLimits.LimitsMemory && Script.IsBinaryChunk(script))
+					return DynValue.NewTuple(DynValue.Nil, DynValue.NewString("attempt to load a binary chunk while memory is limited"));
+
+				// The script keeps the source and its bytecode for good.
+				S.ExecutionLimits.ChargeSource(script.Length);
+
 				DynValue fn = S.LoadString(script,
 					!env.IsNil() ? env.Table : defaultEnv,
 					!source.IsNil() ? source.String : "=(load)");
@@ -101,7 +111,7 @@ namespace MoonSharp.Interpreter.CoreLib
 			}
 			catch (SyntaxErrorException ex)
 			{
-				return DynValue.NewTuple(DynValue.Nil, DynValue.NewString(ex.DecoratedMessage ?? ex.Message));
+				return SyntaxError(executionContext, ex);
 			}
 		}
 
@@ -135,16 +145,24 @@ namespace MoonSharp.Interpreter.CoreLib
 				DynValue filename = args.AsType(0, "loadfile", DataType.String, false);
 				DynValue env = args.AsType(2, "loadfile", DataType.Table, true);
 
-				DynValue fn = S.LoadFile(filename.String, env.IsNil() ? defaultEnv : env.Table);
+				DynValue fn = S.LoadFileForScript(filename.String, env.IsNil() ? defaultEnv : env.Table);
 
 				return fn;
 			}
 			catch (SyntaxErrorException ex)
 			{
-				return DynValue.NewTuple(DynValue.Nil, DynValue.NewString(ex.DecoratedMessage ?? ex.Message));
+				return SyntaxError(executionContext, ex);
 			}
 		}
 
+
+		private static DynValue SyntaxError(ScriptExecutionContext executionContext, SyntaxErrorException ex)
+		{
+			// It quotes the chunk's name and source.
+			string message = ex.DecoratedMessage ?? ex.Message;
+			executionContext.GetScript().ExecutionLimits.CheckStringLength(message.Length);
+			return DynValue.NewTuple(DynValue.Nil, DynValue.NewString(message));
+		}
 
 		private static Table GetSafeDefaultEnv(ScriptExecutionContext executionContext)
 		{
@@ -169,7 +187,7 @@ namespace MoonSharp.Interpreter.CoreLib
 				Script S = executionContext.GetScript();
 				DynValue v = args.AsType(0, "dofile", DataType.String, false);
 
-				DynValue fn = S.LoadFile(v.String);
+				DynValue fn = S.LoadFileForScript(v.String);
 
 				return DynValue.NewTailCallReq(fn); // tail call to dofile
 			}
@@ -206,7 +224,7 @@ namespace MoonSharp.Interpreter.CoreLib
 			Script S = executionContext.GetScript();
 			DynValue v = args.AsType(0, "__require_clr_impl", DataType.String, false);
 
-			DynValue fn = S.RequireModule(v.String);
+			DynValue fn = S.RequireModuleForScript(v.String);
 
 			return fn; // tail call to dofile
 		}

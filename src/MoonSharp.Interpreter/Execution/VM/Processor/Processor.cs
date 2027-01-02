@@ -78,7 +78,11 @@ namespace MoonSharp.Interpreter.Execution.VM
 			{
 				var stopwatch = this.m_Script.PerformanceStats.StartStopwatch(Diagnostics.PerformanceCounter.Execution);
 
+				bool couldYield = m_CanYield;
 				m_CanYield = false;
+
+				int valueCount = m_ValueStack.Count;
+				int executionCount = m_ExecutionStack.Count;
 
 				try
 				{
@@ -87,7 +91,14 @@ namespace MoonSharp.Interpreter.Execution.VM
 				}
 				finally
 				{
-					m_CanYield = true;
+					m_CanYield = couldYield; // the caller may be a callback itself
+
+					// An error leaves values, and sometimes frames, behind. The caller may catch it and go on.
+					if (m_ExecutionStack.Count > executionCount)
+						m_ExecutionStack.CropAtCount(executionCount);
+
+					if (m_ValueStack.Count > valueCount)
+						m_ValueStack.CropAtCount(valueCount);
 
 					if (stopwatch != null)
 						stopwatch.Dispose();
@@ -136,6 +147,7 @@ namespace MoonSharp.Interpreter.Execution.VM
 		{
 			m_ExecutionNesting -= 1;
 			m_OwningThreadID = -1;
+			m_Script.ExecutionLimits.LeaveScript();
 
 			if (m_Parent != null)
 			{
@@ -163,6 +175,8 @@ namespace MoonSharp.Interpreter.Execution.VM
 				string msg = string.Format("Cannot enter the same MoonSharp processor from two different threads : {0} and {1}", m_OwningThreadID, threadID);
 				throw new InvalidOperationException(msg);
 			}
+
+			m_Script.ExecutionLimits.EnterScript();
 
 			m_OwningThreadID = threadID;
 

@@ -141,13 +141,14 @@ namespace MoonSharp.Interpreter
 		/// <exception cref="ScriptRuntimeException">If the function yields, returns a tail call request with continuations/handlers or, of course, if it encounters errors.</exception>
 		public DynValue Call(DynValue func, params DynValue[] args)
 		{
-			if (func.Type == DataType.Function)
+			// This loop runs no instructions, so no budget or cancellation can stop it.
+			for (int steps = 0; steps <= Processor.MAX_CALL_STEPS; steps++)
 			{
-				return this.GetScript().Call(func, args);
-			}
-			else if (func.Type == DataType.ClrFunction)
-			{
-				while (true)
+				if (func.Type == DataType.Function)
+				{
+					return this.GetScript().Call(func, args);
+				}
+				else if (func.Type == DataType.ClrFunction)
 				{
 					DynValue ret = func.Callback.Invoke(this, args, false);
 
@@ -174,30 +175,26 @@ namespace MoonSharp.Interpreter
 						return ret;
 					}
 				}
-			}
-			else
-			{
-				int maxloops = 10;
-
-				while (maxloops > 0)
+				else
 				{
 					DynValue v = this.GetMetamethod(func, "__call");
 
-					if (v == null && v.IsNil())
+					if (v == null || v.IsNil())
 					{
 						throw ScriptRuntimeException.AttemptToCallNonFunc(func.Type);
 					}
 
+					// the object goes first, as in the VM
+					DynValue[] metaargs = new DynValue[args.Length + 1];
+					metaargs[0] = func;
+					args.CopyTo(metaargs, 1);
+
+					args = metaargs;
 					func = v;
-
-					if (func.Type == DataType.Function || func.Type == DataType.ClrFunction)
-					{
-						return Call(func, args);
-					}
 				}
-
-				throw ScriptRuntimeException.LoopInCall();
 			}
+
+			throw ScriptRuntimeException.LoopInCall();
 		}
 
 		/// <summary>
